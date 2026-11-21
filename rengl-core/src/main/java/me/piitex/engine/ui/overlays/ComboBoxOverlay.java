@@ -270,7 +270,7 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
     public void onFocusLost() {
         super.onFocusLost();
         // Clicking the list takes the keyboard from the field, which must not close the list; tabbing away does.
-        boolean overList = MouseTracker.isInWindow() && popup != null && popup.contains(MouseTracker.getX(), MouseTracker.getY());
+        boolean overList = MouseTracker.isInWindow() && popup != null && popup.contains(getPointerX(), getPointerY());
         if (isOpen() && !overList) close();
     }
 
@@ -344,8 +344,8 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
 
     @Override
     public CursorMode getCursorMode() {
-        if (MouseTracker.isInWindow() && contains(MouseTracker.getX(), MouseTracker.getY())
-                && toLocalX(MouseTracker.getX()) >= getX() + getWidth() - arrowZone()) {
+        if (MouseTracker.isInWindow() && contains(getPointerX(), getPointerY())
+                && toLocalX(getPointerX()) >= getX() + getWidth() - arrowZone()) {
             return CursorMode.POINTER;
         }
         return super.getCursorMode();
@@ -440,7 +440,7 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
 
             renderer.drawQuad(x, y, w, h, owner.getStyling().getBackgroundColor(), radius);
             renderer.pushClip(x, y, w, h, radius);
-            double mx = MouseTracker.getX(), my = MouseTracker.getY();
+            double mx = getPointerX(), my = getPointerY();
             int hoverRow = MouseTracker.isInWindow() && contains(mx, my) ? rowAt(my) : -1;
             int first = Math.max(0, (int) (scroll / rowH));
             for (int i = first; i < suggestions.size(); i++) {

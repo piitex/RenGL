@@ -293,6 +293,7 @@ public class Container extends Element implements Themeable, Draggable {
         Container root = this;
         while (root.parent != null) {
             root = root.parent;
+            if (root instanceof WorldContainer world) return world.resolvePopupHost(); // popups open in its world
         }
         return root.popupHost != null ? root.popupHost : root.window;
     }
@@ -693,16 +694,24 @@ public class Container extends Element implements Themeable, Draggable {
         boolean clamp = false;
 
         DragBoundsMode effectiveMode = dragBoundsMode;
+        WorldContainer world = WorldContainer.of(this);
         if (effectiveMode == DragBoundsMode.AUTO) {
             // No bounds explicitly chosen. A draggable Container defaults to the
             // Window's edges; anything else, such as a Container only ever moved
-            // programmatically, stays unclamped.
-            effectiveMode = draggable ? DragBoundsMode.WINDOW : DragBoundsMode.UNBOUNDED;
+            // programmatically, stays unclamped. The world has no edges.
+            effectiveMode = draggable && world == null ? DragBoundsMode.WINDOW : DragBoundsMode.UNBOUNDED;
         }
 
         if (effectiveMode == DragBoundsMode.FIXED) {
             clamp = true;
-        } else if (effectiveMode == DragBoundsMode.PARENT && parent != null) {
+        } else if (effectiveMode == DragBoundsMode.WINDOW && world != null) {
+            double[] view = world.getVisibleArea(); // the window, seen in the world
+            boundsX = view[0];
+            boundsY = view[1];
+            boundsWidth = view[2];
+            boundsHeight = view[3];
+            clamp = true;
+        } else if (effectiveMode == DragBoundsMode.PARENT && parent != null && !(parent instanceof WorldContainer)) {
             boundsX = parent.getAbsoluteX();
             boundsY = parent.getAbsoluteY();
             boundsWidth = parent.getWidth();

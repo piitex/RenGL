@@ -312,7 +312,7 @@ public class RadialMenu extends Container implements PopupKeyListener, Themeable
      */
     public int getLitIndex() {
         if (useKeyboard) return keyboardIndex;
-        return MouseTracker.isInWindow() ? wedgeAt(MouseTracker.getX(), MouseTracker.getY()) : -1;
+        return MouseTracker.isInWindow() ? wedgeAt(getPointerX(), getPointerY()) : -1;
     }
 
     /* Look */
@@ -389,10 +389,10 @@ public class RadialMenu extends Container implements PopupKeyListener, Themeable
     public void update(float delta) {
         super.update(delta);
         // The pointer moving takes the lit wedge back from the keyboard.
-        if (MouseTracker.isInWindow() && (MouseTracker.getX() != lastMouseX || MouseTracker.getY() != lastMouseY)) {
+        if (MouseTracker.isInWindow() && (getPointerX() != lastMouseX || getPointerY() != lastMouseY)) {
             if (!Double.isNaN(lastMouseX)) useKeyboard = false;
-            lastMouseX = MouseTracker.getX();
-            lastMouseY = MouseTracker.getY();
+            lastMouseX = getPointerX();
+            lastMouseY = getPointerY();
         }
         // The wedge under the pointer is read out as it changes, the way the keyboard's is.
         int lit = isOpen() ? getLitIndex() : -1;

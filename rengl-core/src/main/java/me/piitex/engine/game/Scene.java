@@ -13,6 +13,7 @@ import me.piitex.engine.scheduler.Timers;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.containers.Container;
+import me.piitex.engine.ui.containers.WorldContainer;
 import me.piitex.engine.utils.flags.GeneratedClass;
 
 import java.util.ArrayDeque;
@@ -133,6 +134,7 @@ public abstract class Scene {
     private Camera camera;
     private boolean cameraFollowsWindow = true;
     private PickLayer pickLayer;
+    private WorldContainer worldContainer;
     private CursorMode pointerCursor;
     private boolean hooksHavePointer; // the held press went to onPointerPress rather than the pick layer
     private boolean pointerInside; // has had pointer moves since the last onPointerExit
@@ -358,6 +360,31 @@ public abstract class Scene {
     public PickLayer getPickLayer() {
         if (pickLayer == null) pickLayer = new PickLayer();
         return pickLayer;
+    }
+
+    /**
+     * A container for elements that live in the scene's world rather than on the window: a panel by a building, a
+     * nameplate over a unit, a card on a board. Its children are placed in world units and drawn through the
+     * {@link #getCamera() camera}, so they pan and zoom with the world, and they still work under the mouse at any zoom:
+     * buttons click, sliders and draggable containers follow the pointer, text fields take the keyboard, and their
+     * dropdowns and menus open in the world beside them. See {@link WorldContainer}.
+     * <p>
+     * Made on first use, and placed behind the scene's other elements, which stay on the window above it. It is drawn
+     * after {@link #render}, so over what the scene draws itself. Elements in it are the interface: the pointer over one
+     * that uses the mouse is not over the world, and its presses don't reach the pointer hooks or the
+     * {@link #getPickLayer() pick layer}.
+     */
+    public WorldContainer getWorldContainer() {
+        if (worldContainer == null) {
+            worldContainer = new WorldContainer(null) {
+                @Override
+                public Camera getCamera() {
+                    return camera; // the scene's camera now, should it be given another
+                }
+            };
+            container.insertElement(worldContainer, 0);
+        }
+        return worldContainer;
     }
 
     public CursorMode getPointerCursor() {

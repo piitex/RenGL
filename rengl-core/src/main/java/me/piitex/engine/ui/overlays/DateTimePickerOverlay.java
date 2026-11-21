@@ -886,7 +886,7 @@ public class DateTimePickerOverlay extends Overlay implements Themeable, Focusab
 
         @Override
         public void onScroll(double deltaX, double deltaY) {
-            double lx = MouseTracker.getX() - getX(), ly = MouseTracker.getY() - getY();
+            double lx = getPointerX() - getX(), ly = getPointerY() - getY();
             int dir = deltaY > 0 ? 1 : -1;
             int[] hit = timeHit(lx, ly);
             if (hit != null) {
@@ -967,7 +967,7 @@ public class DateTimePickerOverlay extends Overlay implements Themeable, Focusab
             Paint text = owner.textColor.get(), dim = owner.placeholderColor.get();
             Paint border = owner.getStyling().getBorderColor();
             boolean mouseOn = MouseTracker.isInWindow();
-            double mx = MouseTracker.getX() - getX(), my = MouseTracker.getY() - getY();
+            double mx = getPointerX() - getX(), my = getPointerY() - getY();
             float radius = Math.min(owner.getStyling().getCornerRadius(), 6f);
 
             if (hasDate) {

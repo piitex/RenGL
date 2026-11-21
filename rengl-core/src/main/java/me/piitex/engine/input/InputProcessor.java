@@ -58,7 +58,8 @@ public class InputProcessor {
      * {@link #DRAG_THRESHOLD} points, or null. See {@link Element#setDragsContainer}.
      */
     private Element pendingDrag;
-    private double pendingDragX, pendingDragY;
+    private double pendingDragX, pendingDragY; // in the window, for the threshold
+    private double pendingDragLocalX, pendingDragLocalY; // in the Draggable's own space
     /**
      * The Element the last left press landed on, whose ancestors hear of the release through
      * {@link Container#onDescendantReleased}, or null between presses.
@@ -271,7 +272,7 @@ public class InputProcessor {
             pendingDrag = null;
             clickTargets.clear();
             dragTarget = started;
-            ((Draggable) started).onDragStart(pendingDragX, pendingDragY);
+            ((Draggable) started).onDragStart(pendingDragLocalX, pendingDragLocalY);
         }
 
         // Find the single topmost (highest z-index) thing under the cursor across all
@@ -314,7 +315,8 @@ public class InputProcessor {
         CursorManager.request(cursor);
 
         if (dragTarget instanceof Draggable draggable) {
-            draggable.onDragUpdate(absoluteMouseX, absoluteMouseY);
+            double[] at = pointerIn(dragTarget);
+            draggable.onDragUpdate(at[0], at[1]);
         }
     }
 
@@ -336,7 +338,8 @@ public class InputProcessor {
                 pointerButtons &= ~pointerBit(event.buttonOrKey);
                 if (pointerButtons == 0) pointerCapture = null;
                 Element holderElement = (Element) holder;
-                holder.onPointerButton(absoluteMouseX - holderElement.getAbsoluteX(), absoluteMouseY - holderElement.getAbsoluteY(),
+                double[] at = pointerIn(holderElement);
+                holder.onPointerButton(at[0] - holderElement.getAbsoluteX(), at[1] - holderElement.getAbsoluteY(),
                         event.buttonOrKey, false, input.getModifiers());
             }
             // Only the button that began a drag (always the left one) ends it; releasing a right-click mid-drag must not.
@@ -347,7 +350,8 @@ public class InputProcessor {
                 for (Container c = released.owner; c != null; c = c.owner) c.onDescendantReleased(released, event.buttonOrKey);
             }
             if (dragTarget instanceof Draggable draggable) {
-                draggable.onDragEnd(absoluteMouseX, absoluteMouseY);
+                double[] at = pointerIn(dragTarget);
+                draggable.onDragEnd(at[0], at[1]);
             }
             dragTarget = null;
             pendingDrag = null;
@@ -358,7 +362,8 @@ public class InputProcessor {
             if (disabled != null && isUnderPointer(window, disabled)) disabled.fireDisabledClick();
             for (Element target : targets) {
                 if (target.getMouseClickListenerConsumer() != null && !target.isEffectivelyDisabled() && isUnderPointer(window, target)) {
-                    target.getMouseClickListenerConsumer().accept(new MouseClickEvent(absoluteMouseX, absoluteMouseY, event.buttonOrKey, event.action));
+                    double[] at = pointerIn(target);
+                    target.getMouseClickListenerConsumer().accept(new MouseClickEvent(at[0], at[1], event.buttonOrKey, event.action));
                 }
             }
             return;
@@ -389,18 +394,18 @@ public class InputProcessor {
         if (pointerCapture != null) {
             pointerButtons |= pointerBit(event.buttonOrKey);
             Element holder = (Element) pointerCapture;
-            pointerCapture.onPointerButton(absoluteMouseX - holder.getAbsoluteX(), absoluteMouseY - holder.getAbsoluteY(),
+            double[] at = pointerIn(holder);
+            pointerCapture.onPointerButton(at[0] - holder.getAbsoluteX(), at[1] - holder.getAbsoluteY(),
                     event.buttonOrKey, true, input.getModifiers());
             return;
         }
 
         // An open popup (dropdown list, ...) is modal-ish: a press outside it just dismisses it.
-        if (window.getPopup() != null && !window.getPopup().contains(absoluteMouseX, absoluteMouseY)) {
+        if (window.getPopup() != null && !popupUnderPointer(window)) {
             window.closePopup();
             return;
         }
 
-        MouseClickEvent clickEvent = new MouseClickEvent(absoluteMouseX, absoluteMouseY, event.buttonOrKey, event.action);
         Element focusBefore = window.getFocusedElement();
         Element hitElement = null;
         // Whether the interface used the press. If nothing did, it is game input.
@@ -431,7 +436,8 @@ public class InputProcessor {
                 // A button-like Element fires once the left button is released over it, not now. So does one that
                 // may turn the press into a drag of its container, which can only be known once the mouse moves.
                 if (!e.isClickOnRelease() && !(left && e.isDragsContainer())) {
-                    e.getMouseClickListenerConsumer().accept(clickEvent);
+                    double[] at = pointerIn(e);
+                    e.getMouseClickListenerConsumer().accept(new MouseClickEvent(at[0], at[1], event.buttonOrKey, event.action));
                 } else if (left) {
                     clickTargets.add(e);
                 }
@@ -452,7 +458,8 @@ public class InputProcessor {
             }
             pointerCapture = pointer;
             pointerButtons |= pointerBit(event.buttonOrKey);
-            pointer.onPointerButton(absoluteMouseX - target.getAbsoluteX(), absoluteMouseY - target.getAbsoluteY(),
+            double[] at = pointerIn(target);
+            pointer.onPointerButton(at[0] - target.getAbsoluteX(), at[1] - target.getAbsoluteY(),
                     event.buttonOrKey, true, input.getModifiers());
             return;
         }
@@ -461,7 +468,8 @@ public class InputProcessor {
         if (event.buttonOrKey == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             for (Element e = hitElement; e != null; e = e.owner) {
                 if (e.getContextMenu() != null) {
-                    e.getContextMenu().show(e, absoluteMouseX, absoluteMouseY);
+                    double[] at = pointerIn(e); // opens where the press was, in the world if e is in one
+                    e.getContextMenu().show(e, at[0], at[1]);
                     taken = true;
                     break;
                 }
@@ -501,13 +509,16 @@ public class InputProcessor {
         }
 
         if (dragCandidate instanceof Draggable draggable) {
+            double[] at = pointerIn(dragCandidate);
             if (throughClickable) {
                 pendingDrag = dragCandidate;
                 pendingDragX = absoluteMouseX;
                 pendingDragY = absoluteMouseY;
+                pendingDragLocalX = at[0];
+                pendingDragLocalY = at[1];
             } else {
                 dragTarget = dragCandidate;
-                draggable.onDragStart(absoluteMouseX, absoluteMouseY);
+                draggable.onDragStart(at[0], at[1]);
             }
             taken = true;
         }
@@ -622,7 +633,8 @@ public class InputProcessor {
         int mods = window.getInput().getModifiers();
         if (pointerCapture != null) {
             Element holder = (Element) pointerCapture;
-            pointerCapture.onPointerMove(absoluteMouseX - holder.getAbsoluteX(), absoluteMouseY - holder.getAbsoluteY(), pointerButtons, mods);
+            double[] at = pointerIn(holder);
+            pointerCapture.onPointerMove(at[0] - holder.getAbsoluteX(), at[1] - holder.getAbsoluteY(), pointerButtons, mods);
             return;
         }
         PointerInput target = dragTarget != null || window.getPopup() != null || hit == null ? null : pointerAt(hit);
@@ -632,7 +644,8 @@ public class InputProcessor {
         }
         if (target != null) {
             Element element = (Element) target;
-            target.onPointerMove(absoluteMouseX - element.getAbsoluteX(), absoluteMouseY - element.getAbsoluteY(), 0, mods);
+            double[] at = pointerIn(element);
+            target.onPointerMove(at[0] - element.getAbsoluteX(), at[1] - element.getAbsoluteY(), 0, mods);
         }
     }
 
@@ -654,7 +667,26 @@ public class InputProcessor {
 
     private boolean acceptsDrag(Element element) {
         if (!(element instanceof Draggable)) return false;
-        return !(element instanceof Container container) || container.canDrag(absoluteMouseX, absoluteMouseY);
+        if (!(element instanceof Container container)) return true;
+        double[] at = pointerIn(container);
+        return container.canDrag(at[0], at[1]);
+    }
+
+    /**
+     * The pointer in the space {@code element}'s {@link Element#getAbsoluteX()} is in: the window, or the world of a
+     * {@link me.piitex.engine.ui.containers.WorldContainer} it is in. Every position handed to an element is in it.
+     */
+    private double[] pointerIn(Element element) {
+        return UiHitTest.pointIn(element, absoluteMouseX, absoluteMouseY);
+    }
+
+    /**
+     * Whether the pointer is over the open popup, which may be in a world.
+     */
+    private boolean popupUnderPointer(Window window) {
+        Container popup = window.getPopup();
+        double[] at = pointerIn(popup);
+        return popup.contains(at[0], at[1]);
     }
 
     /**
@@ -682,7 +714,8 @@ public class InputProcessor {
         }
         if (holder != null) {
             Element target = (Element) holder;
-            holder.onPointerScroll(absoluteMouseX - target.getAbsoluteX(), absoluteMouseY - target.getAbsoluteY(),
+            double[] at = pointerIn(target);
+            holder.onPointerScroll(at[0] - target.getAbsoluteX(), at[1] - target.getAbsoluteY(),
                     event.x, event.y, input.getModifiers());
             return;
         }
@@ -835,6 +868,12 @@ public class InputProcessor {
         if (focused instanceof Focusable focusable && focusable.acceptsTextInput() && window.isFocused()) {
             float[] rect = focusable.imeCaretRect();
             if (rect == null) rect = new float[]{(float) focused.getAbsoluteX(), (float) (focused.getAbsoluteY() + focused.getHeight()), 1f, 1f};
+            // The system's candidate window goes by the window; a field in a world is where its camera draws it.
+            me.piitex.engine.ui.containers.WorldContainer world = me.piitex.engine.ui.containers.WorldContainer.of(focused);
+            if (world != null) {
+                double[] shown = world.worldToWindow(rect[0], rect[1], rect[2], rect[3]);
+                rect = new float[]{(float) shown[0], (float) shown[1], (float) Math.max(1, shown[2]), (float) Math.max(1, shown[3])};
+            }
             ImeManager.request(true, rect[0], rect[1], rect[2], rect[3]);
         } else {
             ImeManager.request(false, 0f, 0f, 1f, 1f);

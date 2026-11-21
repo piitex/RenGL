@@ -2,7 +2,9 @@ package me.piitex.engine.input;
 
 import me.piitex.engine.ui.Element;
 import me.piitex.engine.ui.Focusable;
+import me.piitex.engine.math.Vec2;
 import me.piitex.engine.ui.containers.Container;
+import me.piitex.engine.ui.containers.WorldContainer;
 import me.piitex.engine.ui.scroll.Scrollable;
 
 import java.util.Comparator;
@@ -15,10 +17,21 @@ import java.util.Map;
  * same rules, so a button is found, hovered and scrolled alike wherever it is drawn.
  * <p>
  * Points are in the same space the container is laid out in: the space {@link Element#getX()} and {@link Element#getY()}
- * are given in.
+ * are given in. A {@link WorldContainer} on the way turns them into its world, through its camera.
  */
 public final class UiHitTest {
     private UiHitTest() {
+    }
+
+    /**
+     * A window point in the space {@code element}'s {@link Element#getAbsoluteX()} is in: the same point, or the world
+     * point under it if the element is in a {@link WorldContainer}.
+     */
+    public static double[] pointIn(Element element, double windowX, double windowY) {
+        WorldContainer world = element == null ? null : WorldContainer.of(element);
+        if (world == null) return new double[]{windowX, windowY};
+        Vec2 at = world.windowToWorld(windowX, windowY);
+        return new double[]{at.x(), at.y()};
     }
 
     /**
@@ -53,6 +66,11 @@ public final class UiHitTest {
      */
     public static Element findTopmostHit(Container container, double px, double py) {
         if (!container.isEnabled()) return null;
+        if (container instanceof WorldContainer world) { // its children are in its camera's world
+            Vec2 at = world.windowToWorld(px, py);
+            px = at.x();
+            py = at.y();
+        }
         // A container that doesn't clip shows its children past its own edge, so they can be pointed at there too.
         boolean inside = container.contains(px, py);
         if (!inside && container.isClipping()) return null;
@@ -88,6 +106,11 @@ public final class UiHitTest {
      */
     public static Element findScrollTarget(Container container, double px, double py, double dx, double dy) {
         if (!container.isEnabled()) return null;
+        if (container instanceof WorldContainer world) {
+            Vec2 at = world.windowToWorld(px, py);
+            px = at.x();
+            py = at.y();
+        }
         boolean inside = container.contains(px, py);
         if (!inside && container.isClipping()) return null;
 

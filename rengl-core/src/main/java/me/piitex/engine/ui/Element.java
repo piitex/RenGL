@@ -290,6 +290,26 @@ public class Element {
     }
 
     /**
+     * Where the mouse pointer is, in the space {@link #getAbsoluteX()} is in: the window, or the world for an element in
+     * a {@link me.piitex.engine.ui.containers.WorldContainer}. The one to compare with this element's own geometry,
+     * rather than {@link me.piitex.engine.input.MouseTracker#getX()}, which is always in the window.
+     */
+    public double getPointerX() {
+        me.piitex.engine.ui.containers.WorldContainer world = me.piitex.engine.ui.containers.WorldContainer.of(this);
+        double mouseX = me.piitex.engine.input.MouseTracker.getX();
+        return world == null ? mouseX : world.windowToWorld(mouseX, me.piitex.engine.input.MouseTracker.getY()).x();
+    }
+
+    /**
+     * As {@link #getPointerX()}, for y.
+     */
+    public double getPointerY() {
+        me.piitex.engine.ui.containers.WorldContainer world = me.piitex.engine.ui.containers.WorldContainer.of(this);
+        double mouseY = me.piitex.engine.input.MouseTracker.getY();
+        return world == null ? mouseY : world.windowToWorld(me.piitex.engine.input.MouseTracker.getX(), mouseY).y();
+    }
+
+    /**
      * Moves the top edge to {@code y}, relative to the container. Drops any {@link #setAnchor anchor}, as
      * {@link #setX} does.
      */

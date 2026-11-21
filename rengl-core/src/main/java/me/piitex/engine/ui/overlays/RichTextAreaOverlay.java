@@ -466,8 +466,8 @@ public class RichTextAreaOverlay extends TextAreaOverlay {
         public void update(float delta) {
             super.update(delta);
             // The mouse reading a row out as it passes over it, as a menu does.
-            int hover = MouseTracker.isInWindow() && contains(MouseTracker.getX(), MouseTracker.getY())
-                    ? (int) Math.floor((MouseTracker.getY() - getY()) / ROW_HEIGHT) - headerRows() : -1;
+            int hover = MouseTracker.isInWindow() && contains(getPointerX(), getPointerY())
+                    ? (int) Math.floor((getPointerY() - getY()) / ROW_HEIGHT) - headerRows() : -1;
             if (!isClickable(hover)) hover = -1;
             if (!hoverPrimed) {
                 hoverPrimed = true;
@@ -521,8 +521,8 @@ public class RichTextAreaOverlay extends TextAreaOverlay {
             renderer.drawQuad(x, y, w, h, theme.getFieldBackground(), radius);
 
             renderer.pushClip(x, y, w, h);
-            int hoverRow = MouseTracker.isInWindow() && contains(MouseTracker.getX(), MouseTracker.getY())
-                    ? (int) Math.floor((MouseTracker.getY() - y) / ROW_HEIGHT) - headerRows() : -1;
+            int hoverRow = MouseTracker.isInWindow() && contains(getPointerX(), getPointerY())
+                    ? (int) Math.floor((getPointerY() - y) / ROW_HEIGHT) - headerRows() : -1;
             if (!isClickable(hoverRow)) hoverRow = active; // the keyboard's row looks like a hovered one
             org.jetbrains.skia.Font f = font();
             float textHeight = FontMetricsCompat.of(f).getHeight();

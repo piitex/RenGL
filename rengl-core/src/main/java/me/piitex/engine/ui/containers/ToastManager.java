@@ -524,7 +524,9 @@ public class ToastManager extends Container {
     private void raise(Window window) {
         var containers = window.getContainers();
         if (containers.isEmpty() || containers.lastEntry().getValue() == this) return;
-        if (window.getPopup() != null && containers.lastEntry().getValue() == window.getPopup()) return;
+        Container popup = window.getPopup();
+        Container top = containers.lastEntry().getValue();
+        if (popup != null && (top == popup || popup.getParent() == top)) return; // a popup in a world sits in a layer
         if (!containers.containsValue(this)) return;
         window.removeContainer(this);
         window.addContainer(this);

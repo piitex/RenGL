@@ -975,7 +975,7 @@ public class InventoryGridOverlay<T> extends Overlay implements Themeable, Dragg
      * The slot under the pointer, or -1.
      */
     public int hoveredSlot() {
-        return MouseTracker.isInWindow() ? slotAt(MouseTracker.getX(), MouseTracker.getY()) : -1;
+        return MouseTracker.isInWindow() ? slotAt(getPointerX(), getPointerY()) : -1;
     }
 
     /* Rendering */

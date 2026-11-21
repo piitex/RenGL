@@ -59,8 +59,12 @@ public final class AccessibilityTree {
             out.addAll(children); // a layout box adds nothing of its own
             return;
         }
+        // Bounds are in the window; an element in a world is where its camera draws it.
+        double[] box = {element.getAbsoluteX(), element.getAbsoluteY(), element.getWidth(), element.getHeight()};
+        me.piitex.engine.ui.containers.WorldContainer world = me.piitex.engine.ui.containers.WorldContainer.of(element);
+        if (world != null) box = world.worldToWindow(box[0], box[1], box[2], box[3]);
         out.add(new AccessibleNode(element, role, name, element.getAccessibleDescription(), element.getAccessibleValue(),
                 element.getAccessibleChecked(), element.isEffectivelyDisabled(), element == focus,
-                element.getAbsoluteX(), element.getAbsoluteY(), element.getWidth(), element.getHeight(), children));
+                box[0], box[1], box[2], box[3], children));
     }
 }

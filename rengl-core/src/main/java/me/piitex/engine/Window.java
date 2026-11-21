@@ -65,7 +65,9 @@ public class Window implements Themeable, PopupHost {
     private Container popup;
     private Runnable popupDismissListener;
     private Element popupAnchor;
-    private double anchorStartX, anchorStartY; // the anchor's window position when the popup was shown
+    private Container popupLayer; // what was added to the window for the popup: the popup, or the world layer holding it
+    private me.piitex.engine.ui.containers.WorldContainer popupWorld; // the world the popup is in, or null for the window
+    private double anchorStartX, anchorStartY; // where the anchor was when the popup was shown, in the window or its world
     private double popupShiftX, popupShiftY;   // how far the popup has been moved since then
     private int popupSide;                     // 1: shown below the anchor, -1: above it, 0: neither
     private double popupGap;                   // space between the anchor and the popup on that side
@@ -1034,9 +1036,15 @@ public class Window implements Themeable, PopupHost {
      */
     public void showPopup(Container popup, Element anchor, Runnable onDismiss) {
         closePopup();
+        // A popup of an element in a world (see WorldContainer) is placed in that world, so it is drawn and pointed at
+        // through the same camera, in a layer of its own above everything else.
+        me.piitex.engine.ui.containers.WorldContainer world = anchor instanceof me.piitex.engine.ui.containers.WorldContainer w
+                ? w : anchor == null ? null : me.piitex.engine.ui.containers.WorldContainer.of(anchor);
+        if (anchor instanceof me.piitex.engine.ui.containers.WorldContainer) anchor = null;
         this.popup = popup;
         this.popupDismissListener = onDismiss;
         this.popupAnchor = anchor;
+        this.popupWorld = world;
         if (anchor != null) {
             anchorStartX = anchor.getAbsoluteX();
             anchorStartY = anchor.getAbsoluteY();
@@ -1055,7 +1063,20 @@ public class Window implements Themeable, PopupHost {
                 popupGap = 0;
             }
         }
-        addContainer(popup);
+        if (world != null) {
+            me.piitex.engine.ui.containers.WorldContainer source = world;
+            me.piitex.engine.ui.containers.WorldContainer layer = new me.piitex.engine.ui.containers.WorldContainer(null) {
+                @Override
+                public me.piitex.engine.graphics.Camera getCamera() {
+                    return source.getCamera(); // the world's camera now, should the scene be given another
+                }
+            };
+            layer.addElement(popup);
+            popupLayer = layer;
+        } else {
+            popupLayer = popup;
+        }
+        addContainer(popupLayer);
     }
 
     /**
@@ -1092,21 +1113,24 @@ public class Window implements Themeable, PopupHost {
         double baseY = open.getY() - popupShiftY;
         double width = open.getWidth();
         double height = open.getHeight();
-        double winW = windowOptions.getWidth();
-        double winH = windowOptions.getHeight();
+        // A popup in a world is kept inside the part of it in view.
+        double[] area = popupWorld != null ? popupWorld.getVisibleArea() : getPopupArea();
+        double areaX = area[0], areaY = area[1];
+        double winW = area[0] + area[2];
+        double winH = area[1] + area[3];
         double anchorTop = anchor.getAbsoluteY();
         double anchorBottom = anchorTop + anchor.getHeight();
 
         double x = baseX + anchor.getAbsoluteX() - anchorStartX;
         double y = baseY + anchorTop - anchorStartY;
-        if (popupSide > 0 && y + height > winH && anchorTop - popupGap - height >= 0) {
+        if (popupSide > 0 && y + height > winH && anchorTop - popupGap - height >= areaY) {
             y = anchorTop - popupGap - height; // no room below any more, so flip above
-        } else if (popupSide < 0 && y < 0 && anchorBottom + popupGap + height <= winH) {
+        } else if (popupSide < 0 && y < areaY && anchorBottom + popupGap + height <= winH) {
             y = anchorBottom + popupGap; // no room above any more, so flip below
         }
         // Push back inside the window; the left/top edge wins for a popup larger than the window.
-        x = Math.max(0, Math.min(x, winW - width));
-        y = Math.max(0, Math.min(y, winH - height));
+        x = Math.max(areaX, Math.min(x, winW - width));
+        y = Math.max(areaY, Math.min(y, winH - height));
 
         popupShiftX = x - baseX;
         popupShiftY = y - baseY;
@@ -1127,7 +1151,20 @@ public class Window implements Themeable, PopupHost {
         while (node.owner != null) {
             Container owner = node.owner;
             if (!node.isEnabled() || !owner.getElements().containsValue(node)) return false;
-            if (owner.isClipping()) {
+            if (owner instanceof me.piitex.engine.ui.containers.WorldContainer world) {
+                // Out of the world, into the window: what is left of it must be in view.
+                double[] view = world.getVisibleArea();
+                left = Math.max(left, view[0]);
+                top = Math.max(top, view[1]);
+                right = Math.min(right, view[0] + view[2]);
+                bottom = Math.min(bottom, view[1] + view[3]);
+                if (left > right || top > bottom) return false;
+                double[] shown = world.worldToWindow(left, top, right - left, bottom - top);
+                left = shown[0];
+                top = shown[1];
+                right = shown[0] + shown[2];
+                bottom = shown[1] + shown[3];
+            } else if (owner.isClipping()) {
                 left = Math.max(left, owner.getAbsoluteX());
                 top = Math.max(top, owner.getAbsoluteY());
                 right = Math.min(right, owner.getAbsoluteX() + owner.getWidth());
@@ -1146,9 +1183,11 @@ public class Window implements Themeable, PopupHost {
      */
     public void closePopup() {
         if (popup == null) return;
-        Container closing = popup;
+        Container closing = popupLayer != null ? popupLayer : popup;
         Runnable listener = popupDismissListener;
         popup = null;
+        popupLayer = null;
+        popupWorld = null;
         popupDismissListener = null;
         popupAnchor = null;
         removeContainer(closing);

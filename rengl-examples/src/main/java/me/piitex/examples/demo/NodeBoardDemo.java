@@ -12,6 +12,10 @@ import me.piitex.engine.math.Circle;
 import me.piitex.engine.math.Rect;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.color.Color;
+import me.piitex.engine.ui.containers.Container;
+import me.piitex.engine.ui.overlays.DropdownOverlay;
+import me.piitex.engine.ui.overlays.SliderOverlay;
+import me.piitex.engine.ui.overlays.TextFieldOverlay;
 import me.piitex.engine.ui.overlays.ButtonOverlay;
 import me.piitex.engine.ui.overlays.TextOverlay;
 import me.piitex.engine.ui.text.Font;
@@ -34,6 +38,9 @@ import java.util.Map;
  *       node, so the press goes to the port.</li>
  *   <li>Drag empty ground to pan, turn the wheel to zoom towards the pointer.</li>
  *   <li>The "Add node" button is the interface: pressing it never reaches the board below it.</li>
+ *   <li>The settings card is the interface too, but in the world, in the scene's
+ *       {@link Scene#getWorldContainer() world container}: it pans and zooms with the board, and its field, slider,
+ *       dropdown and button work at any zoom. Drag its empty part to move it.</li>
  * </ul>
  */
 @GeneratedClass(prompter = "piitex", model = "Claude Opus 5.5", reviewed = false)
@@ -101,6 +108,9 @@ public class NodeBoardDemo {
         private float wireEndX, wireEndY;
         private Pickable hoveredInput;
         private int added;
+        private String recipe = "Iron";
+        private SliderOverlay speed;
+        private TextFieldOverlay title;
 
         Board() {
             setCamera(camera);
@@ -126,6 +136,34 @@ public class NodeBoardDemo {
                 addNode("Node " + added, center.x() - Node.WIDTH / 2f + step, center.y() - Node.HEIGHT / 2f + step);
             });
             getContainer().addElements(help, status, add);
+            addCard();
+        }
+
+        /** A settings card in the world, beside the nodes: drawn through the camera and used under the pointer through it. */
+        private void addCard() {
+            Container card = new Container(-330, 100, 250, 196);
+            card.useTheme();
+            card.setDraggable(true); // its empty part drags it, by world units
+            TextOverlay heading = new TextOverlay("Smelter settings", 15f, Color.WHITE);
+            heading.setPosition(14, 12);
+            title = new TextFieldOverlay(14, 38, 222, 28);
+            title.setText("Smelter");
+            TextOverlay speedLabel = new TextOverlay("Speed", 13f, Color.GRAY);
+            speedLabel.setPosition(14, 80);
+            speed = new SliderOverlay(160, 20, 0, 100, 40);
+            speed.setPosition(76, 78);
+            DropdownOverlay<String> recipes = new DropdownOverlay<>(140, 26);
+            recipes.setItems(List.of("Iron", "Copper", "Gold", "Steel"));
+            recipes.setSelectedIndex(0);
+            recipes.onSelect(item -> recipe = item);
+            recipes.setPosition(14, 114);
+            ButtonOverlay reset = new ButtonOverlay("Reset", 70, 26);
+            reset.setPosition(166, 114);
+            reset.onAction(() -> speed.setValue(40));
+            TextOverlay hint = new TextOverlay("Drag the card's empty part to move it", 12f, Color.GRAY);
+            hint.setPosition(14, 158);
+            card.addElements(heading, title, speedLabel, speed, recipes, reset, hint);
+            getWorldContainer().addElement(card);
         }
 
         private void addNode(String name, float x, float y) {
@@ -196,8 +234,9 @@ public class NodeBoardDemo {
         protected void update(float delta) {
             Pickable hovered = getPickLayer().getHovered();
             String over = hovered == null ? "nothing" : hovered.getZ() == 0 ? "a node" : hovered.getZ() == 1 ? "an output" : "an input";
-            status.setText(String.format("Zoom %.2f   over %s   %d wires%s", camera.getZoom(), over, wires.size(),
-                    selected == null ? "" : "   selected: " + selected.name));
+            status.setText(String.format("Zoom %.2f   over %s   %d wires%s   card: %s, speed %d, %s", camera.getZoom(), over,
+                    wires.size(), selected == null ? "" : "   selected: " + selected.name, title.getText(),
+                    Math.round(speed.getValue()), recipe));
         }
 
         @Override

@@ -374,7 +374,7 @@ public class ResizableContainer extends Container {
      */
     private Handle currentHandle() {
         if (activeHandle != null) return activeHandle;
-        return MouseTracker.isInWindow() ? handleAt(MouseTracker.getX(), MouseTracker.getY()) : null;
+        return MouseTracker.isInWindow() ? handleAt(getPointerX(), getPointerY()) : null;
     }
 
     @Override

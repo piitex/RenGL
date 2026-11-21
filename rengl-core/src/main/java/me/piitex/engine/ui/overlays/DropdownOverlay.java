@@ -491,7 +491,7 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
             renderer.pushClip(x, y, w, h, radius);
             float strip = barStrip();
             renderer.pushClip(x, y, w - strip, h); // rows stop short of the scrollbar
-            double mx = MouseTracker.getX(), my = MouseTracker.getY();
+            double mx = getPointerX(), my = getPointerY();
             int hoverRow = MouseTracker.isInWindow() && contains(mx, my) && !onBar(mx, my) ? rowAt(my) : -1;
             int first = Math.max(0, (int) (scroll / rowH));
             for (int i = first; i < items.size(); i++) {

@@ -7,7 +7,7 @@ The pieces a game builds on, on top of the UI toolkit.
 | Page | What it covers |
 |---|---|
 | [Scenes](scenes.md) | `Scene` and `SceneManager`: main menu, gameplay, pause menu, and moving between them |
-| [The pointer in the world](pointer.md) | A scene's camera, pointer hooks and `PickLayer`: hover, click and drag things in the world, with the interface coming first |
+| [The pointer in the world](pointer.md) | A scene's camera, pointer hooks and `PickLayer`: hover, click and drag things in the world, with the interface coming first; elements that live in the world with `getWorldContainer()` |
 | [Entities and scene files](entities.md) | `EntityScene`, `Entity`, `Component` and `@Property`: scenes built from data, saved to and loaded from JSON |
 | [Game time](game-time.md) | `GameTime`: the fixed-step game loop, time scale, pausing, and smooth drawing between steps |
 | [Scene transitions](transitions.md) | `SceneTransition`: fades, slides, wipes and your own effects when the scenes change |

@@ -1140,7 +1140,7 @@ public class ListBox<T> extends ScrollContainer implements Focusable, FontScalab
         }
 
         int hoverRow = -1;
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         if (!draggingThumb && isHovered() && MouseTracker.isInWindow() && contains(mx, my) && !thumbAt(mx, my)) {
             hoverRow = rowAt(my);
         }

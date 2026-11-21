@@ -554,7 +554,7 @@ public class AccordionContainer extends Container implements Focusable, FontScal
      */
     @Override
     public CursorMode getCursorMode() {
-        if (MouseTracker.isInWindow() && headerAt(MouseTracker.getY()) >= 0 && contains(MouseTracker.getX(), MouseTracker.getY())) {
+        if (MouseTracker.isInWindow() && headerAt(getPointerY()) >= 0 && contains(getPointerX(), getPointerY())) {
             return CursorMode.POINTER;
         }
         return super.getCursorMode();

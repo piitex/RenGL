@@ -214,7 +214,8 @@ the scenes first, and moves focus only if no scene consumes it and no [input con
 
 A scene's world gets the mouse wherever the interface leaves it: `onPointerPress`, `onPointerDrag`,
 `onPointerRelease`, `onPointerMove`, `onPointerExit` and `onPointerScroll`, in world coordinates once the scene has a
-camera (`setCamera`), and a pick layer (`getPickLayer()`) that hit tests the things in the world for it. See
+camera (`setCamera`), and a pick layer (`getPickLayer()`) that hit tests the things in the world for it. Elements can
+live in the world too, panning and zooming with it: put them in `getWorldContainer()`. See
 [The pointer in the world](pointer.md).
 
 ### Polling instead

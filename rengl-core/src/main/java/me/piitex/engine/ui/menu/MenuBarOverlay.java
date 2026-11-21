@@ -473,7 +473,7 @@ public class MenuBarOverlay extends Overlay implements Themeable, ShortcutHandle
         }
         // Hovering another title while a menu is open swaps to it, like a native menu bar.
         if (openIndex < 0 || !MouseTracker.isInWindow()) return;
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         if (my < getAbsoluteY() || my > getAbsoluteY() + getHeight()) return;
         int hovered = titleAt(mx);
         if (hovered >= 0 && hovered != openIndex) open(hovered);
@@ -489,9 +489,9 @@ public class MenuBarOverlay extends Overlay implements Themeable, ShortcutHandle
         float x = (float) getX(), y = (float) getY(), h = (float) getHeight();
 
         int hover = -1;
-        if (MouseTracker.isInWindow() && MouseTracker.getY() >= getAbsoluteY() && MouseTracker.getY() <= getAbsoluteY() + getHeight()
-                && MouseTracker.getX() >= getAbsoluteX() && MouseTracker.getX() <= getAbsoluteX() + getWidth()) {
-            hover = titleAt(MouseTracker.getX());
+        if (MouseTracker.isInWindow() && getPointerY() >= getAbsoluteY() && getPointerY() <= getAbsoluteY() + getHeight()
+                && getPointerX() >= getAbsoluteX() && getPointerX() <= getAbsoluteX() + getWidth()) {
+            hover = titleAt(getPointerX());
         }
 
         float textH = FontMetricsCompat.of(f).getHeight();

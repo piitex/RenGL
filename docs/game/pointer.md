@@ -53,7 +53,8 @@ public class Board extends Scene {
 ```
 
 A runnable example is `me.piitex.examples.demo.NodeBoardDemo`: nodes to select and drag, ports to wire one node to
-another, empty ground to pan, the wheel to zoom, and a button over the board that never reaches it.
+another, empty ground to pan, the wheel to zoom, a button over the board that never reaches it, and a settings card in
+the world that pans and zooms with the board.
 
 ## The interface comes first
 
@@ -62,6 +63,39 @@ anything else that uses the mouse never gets to a scene, and while the pointer i
 the world: pickables lose their hover and the scene gets `onPointerExit`. A label, an image or the empty part of a
 panel is not in the way; the world can be clicked through them, as with [game input](../input/game-input.md#what-reaches-the-game).
 A popup or modal keeps the pointer from the world while it is open.
+
+## The interface in the world
+
+Elements can live in the world too: a panel beside a building, a nameplate over a unit, a card on a board.
+`getWorldContainer()` is a container whose children are placed in world units and drawn through the scene's camera, so
+they pan and zoom with the world, and they keep working under the mouse at any zoom:
+
+```java nocompile
+Container card = new Container(-330, 100, 250, 190);   // world units
+card.useTheme();
+card.setDraggable(true);                                 // drag its empty part to move it through the world
+card.addElements(new TextFieldOverlay(14, 38, 222, 28), slider, recipes, reset);
+getWorldContainer().addElement(card);
+```
+
+- Buttons click, sliders and scrollbars follow the pointer, a draggable container moves by the world distance the
+  pointer moved, text fields take the keyboard, and the wheel scrolls a scroll container, all where the camera draws
+  them.
+- Their positions are world points: `getAbsoluteX()`, the positions a drag or a click hands them, and
+  `getPointerX()`/`getPointerY()`, the pointer in the element's own space.
+- A dropdown's list, a context menu, a color or date picker open in the world beside the element, at the world's
+  zoom, above everything else in the window. They are kept inside the part of the world in view, and close when the
+  element goes out of view.
+- A draggable container in the world isn't kept inside the window as one on the window is; `setDragBounds` still
+  confines it.
+- Elements in it are the interface, as above: over a button or a field the pointer is not over the world, and the
+  plain part of a panel lets presses through to it. The world container sits behind the scene's other elements, which
+  stay on the window over it, and it is drawn after `render`, so over what the scene draws itself.
+- Text stays sharp at any zoom. Images are scaled like any other drawing.
+- Tooltips show at their usual size by the pointer, and screen readers and the system's text input get the window
+  bounds of where an element is drawn.
+
+`WorldContainer` is the class; one can't go inside another.
 
 ## The scene's camera
 

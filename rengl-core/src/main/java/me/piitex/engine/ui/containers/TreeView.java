@@ -1468,7 +1468,7 @@ public class TreeView<T> extends ScrollContainer implements Focusable, FontScala
         Color iconTint = solid(text);
 
         int hoverRow = -1;
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         if (!draggingRow && !draggingThumb && isHovered() && MouseTracker.isInWindow() && contains(mx, my) && !thumbAt(mx, my)) {
             hoverRow = rowAt(my);
         }

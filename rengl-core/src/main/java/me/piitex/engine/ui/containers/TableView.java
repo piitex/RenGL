@@ -1567,7 +1567,7 @@ public class TableView<T> extends ScrollContainer implements Focusable, FontScal
     @Override
     public CursorMode getCursorMode() {
         if (resizing != null) return CursorMode.RESIZE_HORIZONTAL;
-        if (MouseTracker.isInWindow() && !draggingThumb && edgeAt(MouseTracker.getX(), MouseTracker.getY()) != null) {
+        if (MouseTracker.isInWindow() && !draggingThumb && edgeAt(getPointerX(), getPointerY()) != null) {
             return CursorMode.RESIZE_HORIZONTAL;
         }
         return super.getCursorMode();
@@ -2367,7 +2367,7 @@ public class TableView<T> extends ScrollContainer implements Focusable, FontScal
         Paint marker = AnimatedPaint.resolve(selectionPaint) instanceof Color c ? c.withAlpha(1f) : selectionPaint;
 
         int hoverRow = -1;
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         if (!draggingThumb && !draggingRow && resizing == null && isHovered() && MouseTracker.isInWindow() && contains(mx, my) && !thumbAt(mx, my)) {
             hoverRow = rowAt(my);
         }

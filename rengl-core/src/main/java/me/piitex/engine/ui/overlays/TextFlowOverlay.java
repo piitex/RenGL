@@ -13,7 +13,6 @@ import me.piitex.engine.ui.theme.Theme;
 import org.jetbrains.skia.Font;
 import me.piitex.engine.ui.text.FontMetricsCompat;
 
-import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.text.InlineRun;
 import me.piitex.engine.ui.theme.ThemeManager;
@@ -165,7 +164,7 @@ public class TextFlowOverlay extends TextOverlay implements Scrollable, Draggabl
 
     @Override
     public CursorMode getCursorMode() {
-        if (!isEffectivelyDisabled() && !hrefs.isEmpty() && hrefAt(toLocalX(MouseTracker.getX()), toLocalY(MouseTracker.getY())) != null) {
+        if (!isEffectivelyDisabled() && !hrefs.isEmpty() && hrefAt(toLocalX(getPointerX()), toLocalY(getPointerY())) != null) {
             return CursorMode.POINTER;
         }
         return super.getCursorMode();

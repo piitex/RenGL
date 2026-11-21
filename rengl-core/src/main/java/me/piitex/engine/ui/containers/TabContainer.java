@@ -3,7 +3,6 @@ package me.piitex.engine.ui.containers;
 import me.piitex.engine.ui.text.TextShaping;
 import me.piitex.engine.Window;
 import me.piitex.engine.gl.renderer.Renderer;
-import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.Element;
 import me.piitex.engine.ui.Focusable;
@@ -669,13 +668,13 @@ public class TabContainer extends Layout {
 
         private int hoveredArrow() {
             if (!isHovered()) return 0;
-            double px = MouseTracker.getX(), py = MouseTracker.getY();
+            double px = getPointerX(), py = getPointerY();
             return contains(px, py) ? arrowAt(px) : 0;
         }
 
         private int hoveredIndex() {
             if (!isHovered()) return -1;
-            double px = MouseTracker.getX(), py = MouseTracker.getY();
+            double px = getPointerX(), py = getPointerY();
             return contains(px, py) ? tabAt(px) : -1;
         }
 
@@ -873,7 +872,7 @@ public class TabContainer extends Layout {
             float x = tabX + (float) tab.width - style.getHorizontalPadding() / 2f - size;
             float y = top + (height - size) / 2f;
 
-            if (tabHovered && onCloseButton(tab, MouseTracker.getX())) {
+            if (tabHovered && onCloseButton(tab, getPointerX())) {
                 renderer.pushAlpha(0.2f);
                 renderer.drawQuad(x, y, size, size, color, 3f);
                 renderer.popAlpha();

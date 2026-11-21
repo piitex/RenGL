@@ -103,8 +103,8 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         panels.add(layout(menu.getItems(), x, y));
         syncBounds();
         opening = openingText();
-        lastMouseX = MouseTracker.getX();
-        lastMouseY = MouseTracker.getY();
+        lastMouseX = getPointerX();
+        lastMouseY = getPointerY();
 
         onMouseClick(event -> {
             if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
@@ -272,7 +272,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     }
 
     private Panel panelUnderPointer() {
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         for (int p = panels.size() - 1; p >= 0; p--) {
             if (panels.get(p).contains(mx, my)) return panels.get(p);
         }
@@ -422,7 +422,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         }
         if (closed || !MouseTracker.isInWindow()) return;
 
-        double mx = MouseTracker.getX(), my = MouseTracker.getY();
+        double mx = getPointerX(), my = getPointerY();
         if (mx != lastMouseX || my != lastMouseY) {
             lastMouseX = mx;
             lastMouseY = my;
@@ -531,7 +531,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
 
             // Live hover only shows in the panel the pointer is over (and only while the mouse, not the
             // keyboard, is driving); other panels show the row that owns the next submenu.
-            int hover = !keyboardMode && mouseOn ? panel.rowAt(MouseTracker.getX(), MouseTracker.getY()) : -1;
+            int hover = !keyboardMode && mouseOn ? panel.rowAt(getPointerX(), getPointerY()) : -1;
             int shown = hover >= 0 ? hover : panel.active;
 
             boolean scrolls = panel.contentH > panel.h;
