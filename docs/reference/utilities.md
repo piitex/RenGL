@@ -17,14 +17,14 @@ TextOverlay b = new TextOverlay("b");
 FormID id = a.getId();
 System.out.println(id); // e.g. "ELEMENT:TextOverlay#1" (toString = getLabel())
 System.out.println(id.getLabel()); // human-readable
-System.out.println(id.toHexString()); // e.g. "0x01000001", the packed numeric value
+System.out.println(id.toHexString()); // e.g. "0x0065301D00000001", the packed numeric value
 System.out.println(id.equals(b.getId())); // false
 ```
 
 A `FormID` has two faces:
 
-- A **packed 64-bit value** for fast equality and hashing: namespace (bits 32-39), category (bits 24-31), local id
-  (bits 0-23).
+- A **packed 64-bit value** for equality, hashing and save files: namespace (bits 56-63), category (bits 32-55),
+  local id (bits 0-31).
 - A **label** such as `ELEMENT:TextOverlay#1`, using the class's simple name, for logs and debuggers.
 
 | Method | Description |
@@ -36,10 +36,12 @@ A `FormID` has two faces:
 | `equals` / `hashCode` | Based on the packed value |
 | `toString()` | Same as `getLabel()` |
 
-Limits: up to 16,777,215 local ids per category, and 255 categories (distinct concrete classes) per namespace.
+Limits: local ids run from 1 to 2,147,483,647 per category; category codes are 24 bits.
 
-**Do not persist FormIDs or compare them across runs.** Category codes are assigned in the order classes are first
-seen, so the same class can get a different code on another run.
+The category code is a hash of the category key (the fully qualified class name), so a class gets the same code on
+every run. The local id counts up from 1 per category, so a generated id only repeats on the next run if objects are
+made in the same order. To save ids, see [Saving FormIDs](#saving-formids). Never save the label: two classes with
+the same simple name share one.
 
 You do not construct a `FormID`. Only `FormIDRegistry` mints them.
 
@@ -55,10 +57,46 @@ FormID enemy1 = registry.generate(Goblin.class); // fully-qualified name is the 
 FormID enemy2 = registry.generate("Goblin"); // or by a plain string key
 ```
 
+Use one registry per namespace for the whole game (a `static final` field, like `Element.ENGINE_REGISTRY`). Each
+registry counts on its own, so a new registry per object gives every object the same id.
+
 `Namespace` is an enum, the single source of truth for top-level id namespaces: `ELEMENT`, `OVERLAY`,
 `GAME_LOGIC`. Each is one byte, and duplicates are rejected when the class loads. Add a constant to
 `Namespace` when you introduce a new kind of id-bearing object. `Element.ENGINE_REGISTRY` is the registry the UI
 uses.
+
+### Saving FormIDs
+
+Write `rawValue()` (or `toHexString()`) to the save, and when loading, rebuild each id with `restore` instead of
+`generate`:
+
+```java
+static final FormIDRegistry IDS = new FormIDRegistry(Namespace.GAME_LOGIC);
+
+// saving
+out.writeLong(goblin.getId().rawValue());
+
+// loading
+IDS.reset();                     // only if this run already made or loaded ids
+IDS.register(Goblin.class);      // optional: restored ids get the "Goblin" label instead of the hex code
+FormID id = IDS.restore(in.readLong());
+Goblin goblin = new Goblin(id);  // give the object a constructor that takes its id
+```
+
+A restored id is reserved: `generate` skips it, so objects made after loading never collide with loaded ones.
+Restoring an id this run already handed out throws, and so does an id from another namespace.
+
+| Method | Description |
+|---|---|
+| `restore(long)` | Rebuild a saved id and reserve it |
+| `claim(type, localId)` | Mint an exact local id, for games that number objects themselves |
+| `register(type)` | Make a class's category known before its first `generate`, for readable labels on restored ids |
+| `pinCategory(type, code)` | Fix a category code by hand, so ids survive renaming or moving the class |
+| `reset()` | Forget all handed-out ids, numbering starts at 1 again; categories and pins stay |
+
+Renaming or moving a class changes its fully qualified name and so its category code. Pin the code before you
+ship saves if the class might move. If two keys in one registry hash to the same code, the second one throws on
+first use and names both; pin one of them to fix it.
 
 ## AssetManager
 
