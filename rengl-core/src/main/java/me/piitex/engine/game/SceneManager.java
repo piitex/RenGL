@@ -3,6 +3,7 @@ package me.piitex.engine.game;
 import me.piitex.engine.Window;
 import me.piitex.engine.WindowOptions;
 import me.piitex.engine.gl.renderer.Renderer;
+import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.utils.flags.GeneratedClass;
 import org.apache.logging.log4j.LogManager;
@@ -296,6 +297,7 @@ public class SceneManager {
         container.setY(0);
         container.setWidth(window.getWindowOptions().getWidth());
         container.setHeight(window.getWindowOptions().getHeight());
+        scene.fitCamera();
         scene.visible = false;
         scene.running = true; // it gets onEnter, not onResume
         refresh(); // pauses and hides the scenes below, and places the container
@@ -309,6 +311,7 @@ public class SceneManager {
         scene.getTimers().cancelAll();
         scene.cancelSubscriptions();
         scene.clearQueued();
+        scene.resetPointer();
         window.removeContainer(scene.getContainer());
         if (pendingExits != null) {
             scene.leaving = this; // onExit once the transition has finished drawing it
@@ -522,6 +525,127 @@ public class SceneManager {
     }
 
     /**
+     * Whether {@code scene} is offered the pointer: on this stack, visible, running and past its input delay.
+     */
+    private boolean takesPointer(Scene scene) {
+        return scene.manager == this && scene.visible && scene.running && scene.isReady();
+    }
+
+    /**
+     * Render thread, called by the input processor for a mouse press the interface did not take, with the window
+     * point in {@link PointerEvent#x()} and {@link PointerEvent#y()}. Offers it to the scenes that take the pointer,
+     * top first, until one takes it, and returns that scene, which then holds the pointer; null if none did.
+     */
+    public Scene dispatchPointerPress(PointerEvent e) {
+        for (Scene scene : List.copyOf(stack).reversed()) {
+            if (!takesPointer(scene)) continue;
+            try {
+                if (scene.pointerPress(e)) return scene;
+            } catch (Throwable t) {
+                log.error("{}.onPointerPress threw", scene.getClass().getName(), t);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Render thread, called by the input processor for another button pressed while {@code holder} holds the pointer.
+     */
+    public void dispatchPointerPressHeld(Scene holder, PointerEvent e) {
+        if (holder.manager != this || !holder.running) return;
+        try {
+            holder.pointerPressHeld(e);
+        } catch (Throwable t) {
+            log.error("{}.onPointerPress threw", holder.getClass().getName(), t);
+        }
+    }
+
+    /**
+     * Render thread, called by the input processor for a pointer move over the scenes with nothing holding the pointer.
+     * Offers it to the scenes that take the pointer, top first, until one is over something of its own; the others get
+     * {@link Scene#onPointerExit}. Returns the cursor the first scene offered it that asks for one wants, or null.
+     */
+    public CursorMode dispatchPointerMove(PointerEvent e) {
+        boolean stopped = false;
+        CursorMode cursor = null;
+        for (Scene scene : List.copyOf(stack).reversed()) {
+            if (stopped || !takesPointer(scene)) {
+                exitPointer(scene);
+                continue;
+            }
+            try {
+                stopped = scene.pointerMove(e);
+            } catch (Throwable t) {
+                log.error("{}.onPointerMove threw", scene.getClass().getName(), t);
+            }
+            if (cursor == null) cursor = scene.currentPointerCursor();
+        }
+        return cursor;
+    }
+
+    /**
+     * Render thread, called by the input processor for a pointer move while {@code holder} holds the pointer. The other
+     * scenes get {@link Scene#onPointerExit}. Returns the cursor {@code holder} asks for, or null.
+     */
+    public CursorMode dispatchPointerDrag(Scene holder, PointerEvent e) {
+        for (Scene scene : List.copyOf(stack)) {
+            if (scene != holder) exitPointer(scene);
+        }
+        if (holder.manager != this || !holder.running) return null;
+        try {
+            holder.pointerDrag(e);
+        } catch (Throwable t) {
+            log.error("{}.onPointerDrag threw", holder.getClass().getName(), t);
+        }
+        return holder.currentPointerCursor();
+    }
+
+    /**
+     * Render thread, called by the input processor for a button released while {@code holder} holds the pointer;
+     * {@code last} when it was the last button held. Delivered whether or not the scene is running.
+     */
+    public void dispatchPointerRelease(Scene holder, PointerEvent e, boolean last) {
+        if (holder.manager != this) return;
+        try {
+            holder.pointerRelease(e, last);
+        } catch (Throwable t) {
+            log.error("{}.onPointerRelease threw", holder.getClass().getName(), t);
+        }
+    }
+
+    /**
+     * Render thread, called by the input processor when the pointer stops being over the scenes: it went over the
+     * interface or out of the window.
+     */
+    public void dispatchPointerExit() {
+        for (Scene scene : List.copyOf(stack)) exitPointer(scene);
+    }
+
+    /**
+     * Render thread, called by the input processor for a wheel turn the interface did not take. Offers it to the scenes
+     * that take the pointer, top first, until one takes it. Returns whether one did.
+     */
+    public boolean dispatchPointerScroll(PointerEvent e) {
+        for (Scene scene : List.copyOf(stack).reversed()) {
+            if (!takesPointer(scene)) continue;
+            try {
+                if (scene.pointerScroll(e)) return true;
+            } catch (Throwable t) {
+                log.error("{}.onPointerScroll threw", scene.getClass().getName(), t);
+            }
+        }
+        return false;
+    }
+
+    private static void exitPointer(Scene scene) {
+        try {
+            scene.pointerExit();
+        } catch (Throwable t) {
+            log.error("{}.onPointerExit threw", scene.getClass().getName(), t);
+        }
+    }
+
+    /**
      * Transitions run on real time, so they play out while game time is paused or slowed down.
      */
     private void advanceTransition(float realDelta) {
@@ -539,6 +663,7 @@ public class SceneManager {
             if (scene.manager != this || (container.getWidth() == w && container.getHeight() == h)) continue;
             container.setWidth(w);
             container.setHeight(h);
+            scene.fitCamera();
             call(scene, s -> s.onResize(w, h), "onResize");
         }
     }

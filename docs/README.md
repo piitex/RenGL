@@ -64,6 +64,7 @@ If you are new, read [Getting started](getting-started.md) and then [Architectur
 | [Pie chart](charts/pie-chart.md) | `PieChartOverlay`: pies and donuts |
 | **[Game](game/README.md)** | Scenes and the game loop |
 | [Scenes](game/scenes.md) | `Scene` and `SceneManager`: menus, gameplay, pause menus, and moving between them |
+| [The pointer in the world](game/pointer.md) | Hover, click and drag things in a scene's world: `Scene.setCamera`, pointer hooks, `PickLayer` and `Pickable` |
 | [Entities and scene files](game/entities.md) | `EntityScene`, entities, components and `@Property`: levels as JSON files that load into running scenes |
 | [Game time](game/game-time.md) | Fixed-step updates, time scale, pausing, smooth drawing between steps |
 | [Scene transitions](game/transitions.md) | Fades, slides, wipes and custom effects when the scenes change |

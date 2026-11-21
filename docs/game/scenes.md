@@ -210,6 +210,13 @@ the pause menu while holding an arrow key.
 Tab moves focus between elements while an element has focus or a popup or modal is open. Otherwise it comes to
 the scenes first, and moves focus only if no scene consumes it and no [input context](../input/game-input.md) binds it.
 
+## The mouse in the world
+
+A scene's world gets the mouse wherever the interface leaves it: `onPointerPress`, `onPointerDrag`,
+`onPointerRelease`, `onPointerMove`, `onPointerExit` and `onPointerScroll`, in world coordinates once the scene has a
+camera (`setCamera`), and a pick layer (`getPickLayer()`) that hit tests the things in the world for it. See
+[The pointer in the world](pointer.md).
+
 ### Polling instead
 
 Most game controls are easier to poll than to track from events. Give the scene an

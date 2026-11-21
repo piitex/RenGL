@@ -13,12 +13,8 @@ import me.piitex.engine.utils.flags.GeneratedFragments;
  * <pre>{@code
  * private final Camera camera = new Camera();
  *
- * protected void onEnter() {
- *     camera.setViewport(0, 0, (float) getContainer().getWidth(), (float) getContainer().getHeight());
- * }
- *
- * protected void onResize(int width, int height) {
- *     camera.setViewport(0, 0, width, height);
+ * MyScene() {
+ *     setCamera(camera); // the scene keeps the viewport on the window, and its pointer hooks see the world
  * }
  *
  * protected void render(Renderer renderer, float alpha) {
@@ -206,6 +202,38 @@ public class Camera {
     }
 
     /**
+     * Moves the camera so the world follows the pointer by ({@code screenDx}, {@code screenDy}) window points, as when
+     * the view is dragged: pass a drag's {@link me.piitex.engine.game.PointerEvent#deltaX() deltaX} and
+     * {@link me.piitex.engine.game.PointerEvent#deltaY() deltaY}. Accounts for the zoom and the rotation.
+     */
+    public void pan(float screenDx, float screenDy) {
+        double radians = Math.toRadians(rotation);
+        float cos = (float) Math.cos(radians), sin = (float) Math.sin(radians);
+        move(-(screenDx * cos - screenDy * sin) / zoom, -(screenDx * sin + screenDy * cos) / zoom);
+    }
+
+    /**
+     * Multiplies the zoom by {@code factor} keeping the world point under ({@code screenX}, {@code screenY}) where it
+     * is, so the view zooms towards the pointer: {@code camera.zoomAt(e.screenX(), e.screenY(), e.scrollY() > 0 ? 1.1f : 1 / 1.1f)}.
+     * The zoom is kept between {@code minZoom} and {@code maxZoom}.
+     */
+    public void zoomAt(float screenX, float screenY, float factor, float minZoom, float maxZoom) {
+        if (!(factor > 0f) || !Float.isFinite(factor)) throw new IllegalArgumentException("factor must be above 0: " + factor);
+        if (!(minZoom > 0f) || !(maxZoom >= minZoom)) throw new IllegalArgumentException("bad zoom range: " + minZoom + " to " + maxZoom);
+        Vec2 before = screenToWorld(screenX, screenY);
+        setZoom(Math.clamp(zoom * factor, minZoom, maxZoom));
+        Vec2 after = screenToWorld(screenX, screenY);
+        move(before.x() - after.x(), before.y() - after.y());
+    }
+
+    /**
+     * As {@link #zoomAt(float, float, float, float, float)}, with no limit on the zoom.
+     */
+    public void zoomAt(float screenX, float screenY, float factor) {
+        zoomAt(screenX, screenY, factor, Float.MIN_NORMAL, Float.MAX_VALUE);
+    }
+
+    /**
      * Moves the camera part of the way towards ({@code targetX}, {@code targetY}), so that calling it every frame eases
      * in on the target: the gap shrinks by a factor of e every {@code 1 / rate} seconds, the same at any frame rate.
      * About 5 keeps up closely, 2 drifts behind. With a {@link #setDeadzone deadzone}, the camera stays put while the
@@ -363,7 +391,8 @@ public class Camera {
     /**
      * Shows the camera's view in the rectangle ({@code x}, {@code y}, {@code width}, {@code height}) of the window.
      * A camera that fills the window should update this when the window is resized, in
-     * {@link me.piitex.engine.game.Scene#onResize}.
+     * {@link me.piitex.engine.game.Scene#onResize}, unless it is the scene's {@link me.piitex.engine.game.Scene#setCamera
+     * own camera}, which the scene keeps on the window.
      */
     public void setViewport(float x, float y, float width, float height) {
         if (width < 0f || height < 0f) throw new IllegalArgumentException("viewport size must not be negative: " + width + "x" + height);

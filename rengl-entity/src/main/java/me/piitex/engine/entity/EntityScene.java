@@ -4,6 +4,7 @@ import me.piitex.engine.game.Scene;
 import me.piitex.engine.gl.renderer.Renderer;
 import me.piitex.engine.graphics.Camera;
 import me.piitex.engine.graphics.DebugDraw;
+import me.piitex.engine.math.Rect;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.utils.flags.GeneratedClass;
 
@@ -34,7 +35,8 @@ import java.util.function.Consumer;
  * }</pre>
  * <b>Camera.</b> The scene draws its entities through its {@link #getCamera() camera}, whose viewport follows the
  * window. The camera's position is the world point in the middle of the window, (0, 0) unless the scene file or
- * the game sets another.
+ * the game sets another. The scene's pointer hooks and {@link #getPickLayer() pick layer} see the world through it,
+ * and {@link #entityAt} finds the entity under a world point.
  * <p>
  * <b>Extending it.</b> A game can extend this class to add scene-wide logic. Call {@code super} in any of
  * {@code onEnter}, {@code onExit}, {@code fixedUpdate}, {@code update}, {@code render} and {@code onResize} you
@@ -48,13 +50,16 @@ public class EntityScene extends Scene {
 
     private final List<Entity> roots = new ArrayList<>();
     private final Map<Long, Entity> byId = new HashMap<>();
-    private final Camera camera = new Camera();
     private final DebugDraw debugDraw = new DebugDraw();
     private DebugDraw editorDraw; // the colliders in renderInEditor, kept apart from the game's queue
     private long nextId = 1;
     private boolean started;
     private boolean showColliders;
     private Color background;
+
+    public EntityScene() {
+        super.setCamera(new Camera());
+    }
 
     /**
      * Loads a scene file saved by {@link #save} or an editor. Component classes are found through the thread's
@@ -241,8 +246,35 @@ public class EntityScene extends Scene {
         return started;
     }
 
-    public Camera getCamera() {
-        return camera;
+    /**
+     * Replaces the camera the scene draws its entities through. An entity scene always has one.
+     *
+     * @throws IllegalArgumentException if {@code camera} is null
+     */
+    @Override
+    public void setCamera(Camera camera) {
+        if (camera == null) throw new IllegalArgumentException("an entity scene needs a camera");
+        super.setCamera(camera);
+    }
+
+    /**
+     * The topmost entity whose {@link Bounded} components cover the world point, or null: the last one drawn, among
+     * active entities. Bounds are upright rectangles, so a turned sprite is picked a little outside its corners. For
+     * hover, click and drag on entities, add a {@link me.piitex.engine.game.Pickable} to the
+     * {@link #getPickLayer() pick layer} instead: {@code Pickable.of(sprite::getBounds)}.
+     */
+    public Entity entityAt(float x, float y) {
+        List<Entity> order = new ArrayList<>();
+        forEachEntity(order::add);
+        for (int i = order.size() - 1; i >= 0; i--) {
+            Entity entity = order.get(i);
+            if (!entity.isActiveInTree()) continue;
+            for (Bounded bounded : entity.getComponents(Bounded.class)) {
+                Rect bounds = bounded.getBounds();
+                if (bounds != null && bounds.contains(x, y)) return entity;
+            }
+        }
+        return null;
     }
 
     /**
@@ -287,7 +319,6 @@ public class EntityScene extends Scene {
 
     @Override
     protected void onEnter() {
-        camera.setViewport(0, 0, (float) getContainer().getWidth(), (float) getContainer().getHeight());
         started = true;
         forEachEntity(e -> {
             for (Component c : e.componentSnapshot()) {
@@ -308,11 +339,6 @@ public class EntityScene extends Scene {
     }
 
     @Override
-    protected void onResize(int width, int height) {
-        camera.setViewport(0, 0, width, height);
-    }
-
-    @Override
     protected void fixedUpdate(float step) {
         for (Entity root : roots.toArray(new Entity[0])) fixedUpdate(root, step);
     }
@@ -328,7 +354,7 @@ public class EntityScene extends Scene {
     @Override
     protected void update(float delta) {
         for (Entity root : roots.toArray(new Entity[0])) update(root, delta);
-        camera.update(delta);
+        getCamera().update(delta);
     }
 
     private void update(Entity entity, float delta) {
@@ -341,6 +367,7 @@ public class EntityScene extends Scene {
 
     @Override
     protected void render(Renderer renderer, float alpha) {
+        Camera camera = getCamera();
         if (background != null) {
             renderer.drawQuad(camera.getViewportX(), camera.getViewportY(), camera.getViewportWidth(),
                     camera.getViewportHeight(), background, 0f);

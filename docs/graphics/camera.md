@@ -10,15 +10,9 @@ far it is zoomed in, how it is turned, and which rectangle of the window it is s
 public class Level extends Scene {
     private final Camera camera = new Camera();
 
-    @Override
-    protected void onEnter() {
-        camera.setViewport(0, 0, (float) getContainer().getWidth(), (float) getContainer().getHeight());
+    public Level() {
         camera.setZoom(3f);
-    }
-
-    @Override
-    protected void onResize(int width, int height) {
-        camera.setViewport(0, 0, width, height);
+        setCamera(camera); // the scene keeps the viewport on the window, and its pointer hooks see the world
     }
 
     @Override
@@ -29,6 +23,9 @@ public class Level extends Scene {
     }
 }
 ```
+
+Handing the camera to the scene with `setCamera` is optional. A camera kept to itself works the same, with its
+viewport set in `onEnter` and again in `onResize`. See [The pointer in the world](../game/pointer.md#the-scenes-camera).
 
 ## The view
 
@@ -43,7 +40,8 @@ public class Level extends Scene {
 World units are whatever the game uses. At a zoom of 1 a unit is one window point; a game measuring in tiles or
 metres zooms by how many points one unit should cover.
 
-A camera's viewport starts empty, so set it before drawing, and again in `onResize` when it should follow the window.
+A camera's viewport starts empty, so set it before drawing, and again in `onResize` when it should follow the window,
+unless it is the scene's [own camera](../game/pointer.md#the-scenes-camera), which follows the window by itself.
 `new Camera(width, height)` starts with a viewport of that size at the window's top-left corner.
 
 ## Moving it
@@ -95,6 +93,13 @@ still points at what is under it.
 | `screenToWorld(x, y)` | The world point shown at window point (x, y), such as the one under the mouse. |
 | `worldToScreen(x, y)` | Where a world point is drawn in the window, for putting a label over a character. |
 | `getVisibleBounds()` | The part of the world in view, as a `Rect`. A little larger than the view when the camera is turned, since it is the upright rectangle around it. |
+
+Two helpers move the view with the mouse:
+
+| Method | What it does |
+|---|---|
+| `pan(dx, dy)` | Moves the camera so the world follows the pointer by (dx, dy) window points, as a drag does, whatever the zoom and rotation. Pass a drag's `PointerEvent.deltaX()` and `deltaY()` |
+| `zoomAt(x, y, factor)` | Multiplies the zoom by `factor` keeping the world point under window point (x, y) where it is, so the view zooms towards the pointer. `zoomAt(x, y, factor, min, max)` keeps the zoom between two limits |
 
 Window points here are the coordinates mouse events, `MouseTracker`, `Input.getMouseX/Y` and `Scene.render` use:
 

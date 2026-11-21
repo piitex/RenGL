@@ -191,6 +191,10 @@ The interface gets input first, as it always has, and the game only sees what it
 | Typed text | No element has [keyboard focus](input-and-focus.md#keyboard-focus), so there is nothing to type into: `Input.getTypedText()` |
 | Releases | Always reach it, so nothing is left held down |
 
+Mouse presses and wheel turns the interface leaves go to the scenes' [world](../game/pointer.md) first: a scene's
+pick layer or `onPointerPress` that takes a press keeps it from the polled state, so `isMouseJustPressed` doesn't fire
+for a click on a unit.
+
 A click on an element that ignores clicks, such as a label, an image or a plain panel, counts as game input, so the
 world can be clicked through text drawn over it. A [`Background3D`](../3d/background-3d.md) is driven by exactly this:
 it turns the game input into drag, wheel, pointer and key events for its camera controls. To keep clicks on a HUD panel from the game, give the panel a click

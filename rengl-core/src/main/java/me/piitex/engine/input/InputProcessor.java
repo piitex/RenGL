@@ -1,6 +1,9 @@
 package me.piitex.engine.input;
 
 import me.piitex.engine.Window;
+import me.piitex.engine.game.PointerEvent;
+import me.piitex.engine.game.Scene;
+import me.piitex.engine.game.SceneManager;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.ui.Draggable;
 import me.piitex.engine.ui.FileDraggable;
@@ -61,6 +64,12 @@ public class InputProcessor {
      * {@link Container#onDescendantReleased}, or null between presses.
      */
     private Element pressedElement;
+    /**
+     * The scene that took a press the interface left (see {@link Scene#onPointerPress}) and so holds the pointer until
+     * every button is released, or null, and the buttons held (bit n for button n).
+     */
+    private Scene pointerScene;
+    private int scenePointerButtons;
     private static final double DRAG_THRESHOLD = 4.0;
 
     /**
@@ -241,16 +250,19 @@ public class InputProcessor {
         for (Container container : window.getContainers().values()) {
             UiHitTest.applyHover(container, null);
         }
+        window.getSceneManager().dispatchPointerExit();
         CursorManager.request(null); // nothing is hovered anymore, so back to the default cursor
     }
 
     private void handleMouseMove(Window window, InputEvent event) {
+        double previousX = absoluteMouseX, previousY = absoluteMouseY;
         absoluteMouseX = event.x;
         absoluteMouseY = event.y;
 
         absoluteMouseX = Math.max(0, Math.min(absoluteMouseX, window.getWindowOptions().getWidth()));
         absoluteMouseY = Math.max(0, Math.min(absoluteMouseY, window.getWindowOptions().getHeight()));
         MouseTracker.update(absoluteMouseX, absoluteMouseY);
+        float moveX = (float) (absoluteMouseX - previousX), moveY = (float) (absoluteMouseY - previousY);
 
         // A press on a clickable Element that drags its container turns into that drag once the mouse has moved a few
         // points; until then it is still a click.
@@ -273,6 +285,9 @@ public class InputProcessor {
                 hit = UiHitTest.findTopmostHit(container, absoluteMouseX, absoluteMouseY);
             }
         }
+        // While a scene holds the pointer, as in a drag across its world, the interface shows no hover.
+        Scene holder = sceneHolder();
+        if (holder != null) hit = null;
 
         // Mark hovered=true on `hit` and every Container containing it, false on
         // everything else. This is a second, separate pass so stale hover deep in a
@@ -283,6 +298,7 @@ public class InputProcessor {
         }
 
         updatePointer(window, hit);
+        CursorMode sceneCursor = moveScenes(window, hit, holder, moveX, moveY);
 
         // Whatever is now hovered decides the OS cursor. Null, meaning nothing hovered
         // or something hovered that specifies no mode, falls back to CursorMode.DEFAULT.
@@ -294,6 +310,7 @@ public class InputProcessor {
         for (Element e = dragTarget != null ? dragTarget : hit; e != null && cursor == null; e = e.owner) {
             cursor = e.getCursorMode();
         }
+        if (cursor == null) cursor = sceneCursor; // over the world, or dragging in it
         CursorManager.request(cursor);
 
         if (dragTarget instanceof Draggable draggable) {
@@ -305,6 +322,15 @@ public class InputProcessor {
         Input input = window.getInput();
         if (event.action == GLFW.GLFW_RELEASE) {
             input.mouseReleased(event.buttonOrKey);
+            Scene world = sceneHolder();
+            int bit = pointerBit(event.buttonOrKey);
+            if (world != null && (scenePointerButtons & bit) != 0) {
+                scenePointerButtons &= ~bit;
+                boolean last = scenePointerButtons == 0;
+                if (last) pointerScene = null;
+                window.getSceneManager().dispatchPointerRelease(world,
+                        pointerEvent(window, event.buttonOrKey, 0f, 0f, scenePointerButtons, input.getModifiers(), 0, 0), last);
+            }
             if (pointerCapture != null) {
                 PointerInput holder = pointerCapture;
                 pointerButtons &= ~pointerBit(event.buttonOrKey);
@@ -349,6 +375,15 @@ public class InputProcessor {
         }
 
         if (input.captureMouse(event.buttonOrKey, event.mods)) return; // a controls menu waiting for a binding
+
+        // A button pressed while a scene holds the pointer belongs to that scene.
+        Scene world = sceneHolder();
+        if (world != null) {
+            scenePointerButtons |= pointerBit(event.buttonOrKey);
+            window.getSceneManager().dispatchPointerPressHeld(world,
+                    pointerEvent(window, event.buttonOrKey, 0f, 0f, scenePointerButtons, event.mods, 0, 0));
+            return;
+        }
 
         // A button pressed while another is held belongs to the element that holds the pointer.
         if (pointerCapture != null) {
@@ -444,7 +479,7 @@ public class InputProcessor {
 
         // Only the left button drags; a right-click opens a context menu and must not start a drag or a text selection.
         if (event.buttonOrKey != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            if (!taken) input.mousePressed(event.buttonOrKey, event.mods);
+            if (!taken) pressGame(window, event);
             return;
         }
 
@@ -476,7 +511,85 @@ public class InputProcessor {
             }
             taken = true;
         }
-        if (!taken) input.mousePressed(event.buttonOrKey, event.mods);
+        if (!taken) pressGame(window, event);
+    }
+
+    /**
+     * A press the interface left: the scenes' world first (their pick layers and {@link Scene#onPointerPress}), then the
+     * polled {@link Input}. A scene that takes it holds the pointer until every button is released.
+     */
+    private void pressGame(Window window, InputEvent event) {
+        int bit = pointerBit(event.buttonOrKey);
+        PointerEvent e = pointerEvent(window, event.buttonOrKey, 0f, 0f, heldButtons(window.getInput()) | bit, event.mods, 0, 0);
+        Scene taker = window.getSceneManager().dispatchPointerPress(e);
+        if (taker != null) {
+            pointerScene = taker;
+            scenePointerButtons = bit;
+            return;
+        }
+        window.getInput().mousePressed(event.buttonOrKey, event.mods);
+    }
+
+    /**
+     * The scene holding the pointer, or null. One that has left its stack lets go of it.
+     */
+    private Scene sceneHolder() {
+        if (pointerScene != null && !pointerScene.isActive()) {
+            pointerScene = null;
+            scenePointerButtons = 0;
+        }
+        return pointerScene;
+    }
+
+    /**
+     * Sends a move to the scenes: to the one holding the pointer, or else over their world, unless the interface has
+     * the pointer, when they hear it has left them. Returns the cursor they ask for, or null.
+     */
+    private CursorMode moveScenes(Window window, Element hit, Scene holder, float dx, float dy) {
+        SceneManager scenes = window.getSceneManager();
+        if (holder != null) {
+            return scenes.dispatchPointerDrag(holder,
+                    pointerEvent(window, -1, dx, dy, scenePointerButtons, window.getInput().getModifiers(), 0, 0));
+        }
+        boolean interfaceHasPointer = pointerCapture != null || dragTarget != null || pendingDrag != null
+                || !clickTargets.isEmpty() || window.getPopup() != null || window.getModal() != null || usesPointer(hit);
+        if (interfaceHasPointer) {
+            scenes.dispatchPointerExit();
+            return null;
+        }
+        Input input = window.getInput();
+        return scenes.dispatchPointerMove(pointerEvent(window, -1, dx, dy, heldButtons(input), input.getModifiers(), 0, 0));
+    }
+
+    /**
+     * Whether {@code hit}, the topmost thing under the pointer, is part of the interface that uses the mouse, so the
+     * pointer is not over the world: it, or something it sits in, listens for clicks, has a context menu or can be
+     * dragged, or it takes the keyboard or the raw pointer, or it is disabled. The empty part of a container, such as a
+     * scene's own, does none of these.
+     */
+    private boolean usesPointer(Element hit) {
+        if (hit == null) return false;
+        if (hit.getDisablingElement() != null || takesClickFocus(hit) || pointerAt(hit) != null) return true;
+        for (Element e = hit; e != null; e = e.owner) {
+            if (e.getMouseClickListenerConsumer() != null || e.getContextMenu() != null || acceptsDrag(e)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A pointer event at the pointer, in window coordinates; each scene turns it into its own world's.
+     */
+    private PointerEvent pointerEvent(Window window, int button, float dx, float dy, int buttons, int mods, double scrollX, double scrollY) {
+        float x = (float) absoluteMouseX, y = (float) absoluteMouseY;
+        return new PointerEvent(x, y, x, y, dx, dy, button, buttons, mods & Binding.MODIFIER_MASK, scrollX, scrollY);
+    }
+
+    private static int heldButtons(Input input) {
+        int held = 0;
+        for (int button = 0; button <= GLFW.GLFW_MOUSE_BUTTON_LAST; button++) {
+            if (input.isMouseDown(button)) held |= 1 << button;
+        }
+        return held;
     }
 
     /**
@@ -586,7 +699,11 @@ public class InputProcessor {
             }
             break;
         }
-        if (!taken) input.scrolled(event.x, event.y); // nothing scrolled: the wheel is game input
+        // Nothing scrolled: the wheel is game input, for the scenes' world first.
+        if (!taken && !window.getSceneManager().dispatchPointerScroll(
+                pointerEvent(window, -1, 0f, 0f, heldButtons(input), input.getModifiers(), event.x, event.y))) {
+            input.scrolled(event.x, event.y);
+        }
     }
 
     /**

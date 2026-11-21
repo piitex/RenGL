@@ -4,10 +4,13 @@ import me.piitex.engine.Window;
 import me.piitex.engine.event.EventBus;
 import me.piitex.engine.event.Subscription;
 import me.piitex.engine.gl.renderer.Renderer;
+import me.piitex.engine.graphics.Camera;
 import me.piitex.engine.input.InputContext;
+import me.piitex.engine.math.Vec2;
 import me.piitex.engine.scheduler.Playable;
 import me.piitex.engine.scheduler.Task;
 import me.piitex.engine.scheduler.Timers;
+import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.utils.flags.GeneratedClass;
@@ -32,6 +35,9 @@ import java.util.function.Consumer;
  *       once per frame. Both run on game time (see {@link GameTime}) and only while the scene is not paused.</li>
  *   <li>{@link #render(Renderer, float)} to draw the game world with the {@link Renderer} directly.</li>
  *   <li>{@link #onKey(int, int, int)} for keyboard input no text field or other focused element has taken.</li>
+ *   <li>{@link #onPointerPress}, {@link #onPointerDrag}, {@link #onPointerRelease}, {@link #onPointerMove} and
+ *       {@link #onPointerScroll} for the mouse over the scene's world, wherever no element of the interface takes
+ *       it.</li>
  * </ul>
  * For controls, polling is usually simpler than {@code onKey}: add an {@link InputContext} with the scene's actions
  * with {@link #addInputContext}, and ask it in {@link #fixedUpdate} or {@link #update} whether an action is held or was
@@ -41,6 +47,43 @@ import java.util.function.Consumer;
  * to it as with any container. They are drawn above what {@link #render} draws, work with the mouse as usual, and
  * keep running on real time even while the scene is paused. Scenes are drawn below every container added to the
  * window directly, so those (a debug overlay, say) stay on top of whatever scene is showing, as do popups and modals.
+ * <p>
+ * <h2>The world and the pointer</h2>
+ * A scene that draws a world through a {@link Camera} can {@link #setCamera hand it to the scene}: its viewport then
+ * follows the window, and the pointer hooks get world coordinates. Things in the world that the mouse can hover, click
+ * and drag go in the scene's {@link #getPickLayer() pick layer}, which does the hit testing. Presses no pickable takes
+ * come to {@link #onPointerPress}, for panning the view or placing things on empty ground:
+ * <pre>{@code
+ * final class Board extends Scene {
+ *     Board() {
+ *         setCamera(new Camera());
+ *         for (Node node : nodes) {
+ *             getPickLayer().add(Pickable.of(node::bounds).onClick(e -> select(node)));
+ *         }
+ *     }
+ *
+ *     protected boolean onPointerPress(PointerEvent e) {
+ *         return true;                                       // a press on empty ground: drag the view
+ *     }
+ *
+ *     protected void onPointerDrag(PointerEvent e) {
+ *         getCamera().pan(e.deltaX(), e.deltaY());
+ *     }
+ *
+ *     protected boolean onPointerScroll(PointerEvent e) {
+ *         getCamera().zoomAt(e.screenX(), e.screenY(), e.scrollY() > 0 ? 1.1f : 1 / 1.1f, 0.25f, 4f);
+ *         return true;
+ *     }
+ *
+ *     protected void render(Renderer renderer, float alpha) {
+ *         getCamera().begin(renderer);
+ *         for (Node node : nodes) node.draw(renderer);
+ *         getCamera().end(renderer);
+ *     }
+ * }
+ * }</pre>
+ * The interface always comes first: a press on a button, a slider or any other element that uses the mouse never
+ * reaches the world, and the pointer over one is not over the world.
  * <p>
  * <h2>Popup scenes</h2>
  * A popup scene, such as a level-up choice or a "game over" box, is an {@link #setOverlay overlay} that pauses the game
@@ -87,6 +130,12 @@ public abstract class Scene {
     private float inputDelay;
     private Color backdrop;
     private float backdropFade;
+    private Camera camera;
+    private boolean cameraFollowsWindow = true;
+    private PickLayer pickLayer;
+    private CursorMode pointerCursor;
+    private boolean hooksHavePointer; // the held press went to onPointerPress rather than the pick layer
+    private boolean pointerInside; // has had pointer moves since the last onPointerExit
     float age; // real seconds on the stack
 
     SceneManager manager; // non-null while on a stack
@@ -165,6 +214,58 @@ public abstract class Scene {
     }
 
     /**
+     * A mouse button pressed over the scene where no element of the interface and no {@link #getPickLayer() pickable}
+     * took it, while the scene is visible, running and its {@link #setInputDelay input delay} is over. Return true to
+     * take it: the scene then holds the pointer until every button is released, getting every move as
+     * {@link #onPointerDrag} and every release as {@link #onPointerRelease}, wherever the pointer goes. A button pressed
+     * while the scene holds the pointer comes here too, and the result is ignored. Return false to let it go on to the
+     * scene below, and then to the polled {@link me.piitex.engine.input.Input}.
+     */
+    protected boolean onPointerPress(PointerEvent e) {
+        return false;
+    }
+
+    /**
+     * A pointer move while the scene holds the pointer from a press {@link #onPointerPress} took, even over the
+     * interface or outside the window. Called while the scene is running.
+     */
+    protected void onPointerDrag(PointerEvent e) {
+    }
+
+    /**
+     * A button released while the scene holds the pointer from a press {@link #onPointerPress} took. Called whether or
+     * not the scene is running, so a drag never stays stuck.
+     */
+    protected void onPointerRelease(PointerEvent e) {
+    }
+
+    /**
+     * A pointer move over the scene with nothing holding the pointer, where no element of the interface that uses the
+     * mouse is under it. Return true if the pointer is over something of the scene's that the scenes below should
+     * not also show as hovered; they then get {@link #onPointerExit()}. The pick layer counts too: a hovered pickable
+     * stops the move whatever this returns.
+     */
+    protected boolean onPointerMove(PointerEvent e) {
+        return false;
+    }
+
+    /**
+     * The pointer has stopped being over the scene: it went over the interface, out of the window, or a scene above
+     * took it. Called once after the last {@link #onPointerMove} or {@link #onPointerDrag}.
+     */
+    protected void onPointerExit() {
+    }
+
+    /**
+     * A wheel turn no element of the interface scrolled, over the scene while it is visible, running and ready, with
+     * the offsets in {@link PointerEvent#scrollX()} and {@link PointerEvent#scrollY()}. Return true to take it, or false
+     * to let it go on to the scene below and then the polled {@link me.piitex.engine.input.Input}.
+     */
+    protected boolean onPointerScroll(PointerEvent e) {
+        return false;
+    }
+
+    /**
      * Adds an {@link InputContext} that receives input while this scene is running. A scene's contexts get presses
      * before those of the scenes below it, and after the window's own; among the scene's contexts, the last added comes
      * first. A context can belong to several scenes, such as shared menu controls.
@@ -198,6 +299,78 @@ public abstract class Scene {
      */
     public Container getContainer() {
         return container;
+    }
+
+    /**
+     * The camera the scene's world is seen through, or null (the default) for none, when world coordinates are window
+     * coordinates.
+     */
+    public Camera getCamera() {
+        return camera;
+    }
+
+    /**
+     * Sets the camera the scene's world is seen through: the pointer hooks and the {@link #getPickLayer() pick layer}
+     * get the world point under the pointer through it, and, unless {@link #setCameraFollowsWindow told otherwise},
+     * its viewport is kept on the whole window, set as the scene enters (before {@link #onEnter()}) and on every resize
+     * (before {@link #onResize}). The scene still draws through it itself, between {@link Camera#begin} and
+     * {@link Camera#end} in {@link #render}. Null for none.
+     */
+    public void setCamera(Camera camera) {
+        this.camera = camera;
+        fitCamera();
+    }
+
+    public boolean isCameraFollowingWindow() {
+        return cameraFollowsWindow;
+    }
+
+    /**
+     * Whether the engine keeps the {@link #getCamera() camera}'s viewport on the whole window, true by default. Turn it
+     * off for a camera that shows the world in only part of the window, and set the viewport yourself.
+     */
+    public void setCameraFollowsWindow(boolean follows) {
+        this.cameraFollowsWindow = follows;
+        fitCamera();
+    }
+
+    /**
+     * The world point shown at the window point ({@code screenX}, {@code screenY}): through the {@link #getCamera()
+     * camera}, or the same point when there is none.
+     */
+    public Vec2 toWorld(float screenX, float screenY) {
+        Camera current = camera;
+        return current == null ? new Vec2(screenX, screenY) : current.screenToWorld(screenX, screenY);
+    }
+
+    /**
+     * Where the world point ({@code worldX}, {@code worldY}) is shown in the window; the reverse of {@link #toWorld}.
+     */
+    public Vec2 toScreen(float worldX, float worldY) {
+        Camera current = camera;
+        return current == null ? new Vec2(worldX, worldY) : current.worldToScreen(worldX, worldY);
+    }
+
+    /**
+     * The scene's {@link PickLayer}: the things in its world that the pointer can hover, press, click and drag. Made on
+     * first use. It gets presses before {@link #onPointerPress}.
+     */
+    public PickLayer getPickLayer() {
+        if (pickLayer == null) pickLayer = new PickLayer();
+        return pickLayer;
+    }
+
+    public CursorMode getPointerCursor() {
+        return pointerCursor;
+    }
+
+    /**
+     * The cursor shown while the pointer is over the scene's world or the scene holds it, unless a
+     * {@link Pickable#setCursor pickable} under it asks for another. Null, the default, for the normal one. Elements of
+     * the interface show their own.
+     */
+    public void setPointerCursor(CursorMode cursor) {
+        this.pointerCursor = cursor;
     }
 
     /**
@@ -436,6 +609,100 @@ public abstract class Scene {
     private void refresh() {
         SceneManager current = manager;
         if (current != null) current.refresh();
+    }
+
+    /**
+     * Puts the camera's viewport on the whole window, if the scene is on a stack and the camera follows the window.
+     */
+    void fitCamera() {
+        Camera current = camera;
+        if (current == null || !cameraFollowsWindow || manager == null) return;
+        current.setViewport(0f, 0f, (float) container.getWidth(), (float) container.getHeight());
+    }
+
+    private PointerEvent toWorld(PointerEvent screen) {
+        Camera current = camera;
+        if (current == null) return screen;
+        Vec2 world = current.screenToWorld(screen.screenX(), screen.screenY());
+        return screen.atWorld(world.x(), world.y());
+    }
+
+    /**
+     * A press the interface left. Returns whether the scene took it, and so holds the pointer.
+     */
+    boolean pointerPress(PointerEvent screen) {
+        PointerEvent e = toWorld(screen);
+        hooksHavePointer = false;
+        if (pickLayer != null && pickLayer.press(e)) return true;
+        hooksHavePointer = onPointerPress(e);
+        return hooksHavePointer;
+    }
+
+    /**
+     * Another button pressed while the scene holds the pointer.
+     */
+    void pointerPressHeld(PointerEvent screen) {
+        if (hooksHavePointer) onPointerPress(toWorld(screen));
+    }
+
+    /**
+     * A move while the scene holds the pointer.
+     */
+    void pointerDrag(PointerEvent screen) {
+        PointerEvent e = toWorld(screen);
+        pointerInside = true;
+        if (pickLayer != null) pickLayer.move(e);
+        if (hooksHavePointer) onPointerDrag(e);
+    }
+
+    /**
+     * A release while the scene holds the pointer; {@code last} when no button is held any more.
+     */
+    void pointerRelease(PointerEvent screen, boolean last) {
+        PointerEvent e = toWorld(screen);
+        boolean hooks = hooksHavePointer;
+        if (last) hooksHavePointer = false;
+        if (pickLayer != null) pickLayer.release(e);
+        if (hooks) onPointerRelease(e);
+    }
+
+    /**
+     * A move over the scene with nothing holding the pointer. Returns whether the pointer is over something of the
+     * scene's.
+     */
+    boolean pointerMove(PointerEvent screen) {
+        PointerEvent e = toWorld(screen);
+        pointerInside = true;
+        boolean over = pickLayer != null && pickLayer.move(e);
+        return onPointerMove(e) || over;
+    }
+
+    void pointerExit() {
+        if (pickLayer != null) pickLayer.clearHover(null);
+        if (!pointerInside) return;
+        pointerInside = false;
+        onPointerExit();
+    }
+
+    boolean pointerScroll(PointerEvent screen) {
+        return onPointerScroll(toWorld(screen));
+    }
+
+    /**
+     * The cursor for the pointer over the scene now: a pickable's, or else the scene's own.
+     */
+    CursorMode currentPointerCursor() {
+        CursorMode cursor = pickLayer == null ? null : pickLayer.getCursor();
+        return cursor != null ? cursor : pointerCursor;
+    }
+
+    /**
+     * Forgets any press and hover without calling anyone, as the scene leaves the stack.
+     */
+    void resetPointer() {
+        if (pickLayer != null) pickLayer.reset();
+        hooksHavePointer = false;
+        pointerInside = false;
     }
 
     /**
