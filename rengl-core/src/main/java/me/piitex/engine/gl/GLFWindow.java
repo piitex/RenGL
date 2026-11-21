@@ -1,5 +1,6 @@
 package me.piitex.engine.gl;
 
+import me.piitex.engine.FullscreenMode;
 import me.piitex.engine.RenderAPI;
 import me.piitex.engine.WindowOptions;
 import me.piitex.engine.WindowStyle;
@@ -18,6 +19,7 @@ import org.jetbrains.skia.Image;
 import org.lwjgl.glfw.GLFWImage;
 import org.lwjgl.glfw.GLFWVidMode;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.stb.STBImage;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -76,7 +78,7 @@ public class GLFWindow {
     private long nativeHandle;                      // main thread only: the Win32 window handle, 0 off Windows
     private WindowsDragDrop.Target dropTarget;     // main thread only: the OLE drop target, when the window has one
     private boolean fullscreen; // main thread only
-    private boolean frameHiddenForFullscreen; // main thread only: fullscreen took the title bar off a STANDARD window
+    private boolean fullscreenBorderless; // main thread only: the fullscreen in effect is a frameless window, not exclusive
     private int windowedX, windowedY, windowedW, windowedH; // bounds to return to when leaving fullscreen
     private final ConcurrentLinkedQueue<Runnable> mainThreadTasks = new ConcurrentLinkedQueue<>();
     private final RenderAPI backend;
@@ -315,24 +317,17 @@ public class GLFWindow {
     }
 
     /**
-     * Applies the creation-time {@link WindowOptions} that GLFW owns: resizability, fullscreen, borderless,
-     * maximized state, cursor visibility and the window icon. Vsync and max FPS are deliberately not handled here.
+     * Applies the creation-time {@link WindowOptions} that GLFW owns: resizability, the frame, fullscreen, maximized
+     * state, cursor visibility and the window icon. Vsync and max FPS are deliberately not handled here. Fullscreen
+     * follows {@link WindowOptions#getFullscreenMode()}, see {@link #applyFullscreen}.
      * <p>
-     * Interpretation of the two mode flags:
-     * <ul>
-     *   <li>{@code fullscreen}: the window covers the primary monitor. On its own it takes the monitor
-     *       exclusively, as native fullscreen at the monitor's current video mode.</li>
-     *   <li>{@code !windowed}: the window has no title bar or border. Combined with {@code fullscreen} it
-     *       becomes borderless fullscreen, an undecorated window sized to the monitor with no mode switch.</li>
-     * </ul>
      * Call this after {@link #createWindow} and before {@link #showWindow()}, so the user never sees the
      * transition. Called on the main thread.
      */
     public void applyOptions(WindowOptions options) {
         glfwSetWindowAttrib(window, GLFW_RESIZABLE, options.isResizable() ? GLFW_TRUE : GLFW_FALSE);
 
-        boolean borderless = options.getStyle() == WindowStyle.BORDERLESS;
-        if (borderless) {
+        if (options.getStyle() == WindowStyle.BORDERLESS) {
             glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
         }
         if (options.isAlwaysOnTop()) {
@@ -343,7 +338,7 @@ public class GLFWindow {
             applyCenter();
         }
         if (options.isFullscreen()) {
-            applyFullscreen(true, borderless);
+            applyFullscreen(true, options.getFullscreenMode() == FullscreenMode.BORDERLESS, options.getStyle());
         } else if (options.isMaximized() && options.isResizable()) {
             glfwMaximizeWindow(window);
         }
@@ -358,17 +353,20 @@ public class GLFWindow {
     }
 
     /**
-     * Enters or leaves fullscreen. Entering remembers the windowed position and size so leaving restores them.
-     * Covers the primary monitor: an undecorated window sized to it if {@code borderless}, else the monitor's own
-     * video mode. MAIN THREAD ONLY.
+     * Enters or leaves fullscreen on the monitor the window overlaps most. Entering remembers the windowed position
+     * and size so leaving restores them. {@code borderless} makes the window frameless and the size of the monitor,
+     * whatever its style; otherwise it takes the monitor exclusively at its current video mode (macOS always gets
+     * the frameless window). Leaving gives the window the frame {@code style} asks for. MAIN THREAD ONLY.
      */
-    public void applyFullscreen(boolean enable, boolean borderless) {
+    public void applyFullscreen(boolean enable, boolean borderless, WindowStyle style) {
         if (!enable) {
             if (!fullscreen) return;
             fullscreen = false;
-            if (frameHiddenForFullscreen) {
-                frameHiddenForFullscreen = false;
-                if (!borderless) glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+            fullscreenBorderless = false;
+            // The style may have changed while fullscreen; applyStyle leaves the frame alone until now.
+            int decorated = style == WindowStyle.STANDARD ? GLFW_TRUE : GLFW_FALSE;
+            if (glfwGetWindowAttrib(window, GLFW_DECORATED) != decorated) {
+                glfwSetWindowAttrib(window, GLFW_DECORATED, decorated);
             }
             if (glfwGetWindowMonitor(window) != NULL) {
                 glfwSetWindowMonitor(window, NULL, windowedX, windowedY, windowedW, windowedH, GLFW_DONT_CARE);
@@ -380,11 +378,15 @@ public class GLFWindow {
         }
         if (fullscreen) return;
 
-        long monitor = glfwGetPrimaryMonitor();
+        long monitor = monitorUnderWindow();
         GLFWVidMode mode = monitor == NULL ? null : glfwGetVideoMode(monitor);
         if (mode == null) {
-            log.warn("Fullscreen requested but no primary monitor/video mode is available; staying windowed.");
+            log.warn("Fullscreen requested but no monitor/video mode is available; staying windowed.");
             return;
+        }
+        // Remember the normal bounds, not the maximized ones; leaving maximizes again if it was asked for.
+        if (glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE) {
+            glfwRestoreWindow(window);
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
             IntBuffer x = stack.mallocInt(1), y = stack.mallocInt(1), w = stack.mallocInt(1), h = stack.mallocInt(1);
@@ -398,21 +400,76 @@ public class GLFWindow {
         fullscreen = true;
         // macOS has no usable exclusive mode here: the monitor's video mode is in points, GLFW matches it against
         // pixel modes and switches the display to another resolution. Cover the screen with a frameless window instead.
-        if (!borderless && MAC) {
-            borderless = true;
-            frameHiddenForFullscreen = true;
-            glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
-        }
+        if (MAC) borderless = true;
+        fullscreenBorderless = borderless;
         if (borderless) {
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                IntBuffer x = stack.mallocInt(1), y = stack.mallocInt(1);
-                glfwGetMonitorPos(monitor, x, y);
-                glfwSetWindowPos(window, x.get(0), y.get(0));
+            if (glfwGetWindowAttrib(window, GLFW_DECORATED) == GLFW_TRUE) {
+                glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
             }
+            int[] mx = new int[1], my = new int[1];
+            glfwGetMonitorPos(monitor, mx, my);
+            glfwSetWindowPos(window, mx[0], my[0]);
             glfwSetWindowSize(window, mode.width(), mode.height());
         } else {
             glfwSetWindowMonitor(window, monitor, 0, 0, mode.width(), mode.height(), mode.refreshRate());
         }
+    }
+
+    /**
+     * Switches a fullscreen window to the other fullscreen mode, on the same monitor, keeping the windowed bounds it
+     * returns to. Does nothing when the window is not fullscreen or already in that mode. MAIN THREAD ONLY.
+     */
+    public void reapplyFullscreen(boolean borderless, WindowStyle style) {
+        if (!fullscreen || fullscreenBorderless == (borderless || MAC)) return;
+        int boundsX = windowedX, boundsY = windowedY, boundsW = windowedW, boundsH = windowedH;
+        long monitor = monitorUnderWindow();
+        int[] mx = new int[1], my = new int[1];
+        if (monitor != NULL) glfwGetMonitorPos(monitor, mx, my);
+        applyFullscreen(false, borderless, style);
+        // Enter again from the monitor it was on, not from the windowed spot, which may be on another monitor.
+        glfwSetWindowPos(window, mx[0], my[0]);
+        applyFullscreen(true, borderless, style);
+        windowedX = boundsX;
+        windowedY = boundsY;
+        windowedW = boundsW;
+        windowedH = boundsH;
+    }
+
+    /**
+     * The monitor the window's content overlaps most, or the primary monitor when it overlaps none (a minimized
+     * window, or a platform such as Wayland that does not report window positions). MAIN THREAD ONLY.
+     */
+    private long monitorUnderWindow() {
+        long primary = glfwGetPrimaryMonitor();
+        PointerBuffer monitors = glfwGetMonitors();
+        if (monitors == null || monitors.remaining() < 2) return primary;
+        int[] wx = new int[1], wy = new int[1], ww = new int[1], wh = new int[1];
+        glfwGetWindowPos(window, wx, wy);
+        glfwGetWindowSize(window, ww, wh);
+        long best = primary;
+        long bestArea = 0;
+        for (int i = monitors.position(); i < monitors.limit(); i++) {
+            long monitor = monitors.get(i);
+            GLFWVidMode mode = glfwGetVideoMode(monitor);
+            if (mode == null) continue;
+            int[] mx = new int[1], my = new int[1];
+            glfwGetMonitorPos(monitor, mx, my);
+            long area = overlap(wx[0], wy[0], ww[0], wh[0], mx[0], my[0], mode.width(), mode.height());
+            if (area > bestArea) {
+                bestArea = area;
+                best = monitor;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * The area two rectangles share, 0 when they do not meet.
+     */
+    static long overlap(int ax, int ay, int aw, int ah, int bx, int by, int bw, int bh) {
+        long w = Math.min((long) ax + aw, (long) bx + bw) - Math.max(ax, bx);
+        long h = Math.min((long) ay + ah, (long) by + bh) - Math.max(ay, by);
+        return w > 0 && h > 0 ? w * h : 0;
     }
 
     /**
@@ -576,7 +633,7 @@ public class GLFWindow {
      * MAIN THREAD ONLY. Adds or removes the OS frame (title bar, title and window controls) of the live window.
      */
     public void applyStyle(WindowStyle style) {
-        if (frameHiddenForFullscreen) return; // the frame comes back, or not, when fullscreen ends
+        if (fullscreen) return; // leaving fullscreen gives the window the frame its style asks for then
         glfwSetWindowAttrib(window, GLFW_DECORATED, style == WindowStyle.STANDARD ? GLFW_TRUE : GLFW_FALSE);
     }
 

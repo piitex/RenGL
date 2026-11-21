@@ -45,6 +45,25 @@ class WindowOptionsTest {
     }
 
     @Test
+    void fullscreenModeFollowsTheStyleUntilItIsSet() {
+        Window window = new Window(new WindowOptions("test"));
+        assertEquals(FullscreenMode.EXCLUSIVE, window.getFullscreenMode());
+        window.setStyle(WindowStyle.BORDERLESS);
+        assertEquals(FullscreenMode.BORDERLESS, window.getFullscreenMode());
+
+        window.setStyle(WindowStyle.STANDARD);
+        window.setFullscreenMode(FullscreenMode.BORDERLESS);
+        assertEquals(FullscreenMode.BORDERLESS, window.getFullscreenMode());
+        assertEquals(WindowStyle.STANDARD, window.getStyle()); // the frame is its own setting
+
+        window.getWindowOptions().setStyle(WindowStyle.BORDERLESS).setFullscreenMode(FullscreenMode.EXCLUSIVE);
+        assertEquals(FullscreenMode.EXCLUSIVE, window.getFullscreenMode());
+
+        window.setFullscreenMode(null);
+        assertEquals(FullscreenMode.BORDERLESS, window.getFullscreenMode());
+    }
+
+    @Test
     void maximizedAndFullscreenAreStoredWhenNoEngineIsRunning() {
         Window window = new Window(new WindowOptions("test"));
         assertFalse(window.isMaximized());

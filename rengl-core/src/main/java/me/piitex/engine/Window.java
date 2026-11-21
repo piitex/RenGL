@@ -291,25 +291,44 @@ public class Window implements Themeable, PopupHost {
     }
 
     /**
-     * Enters or leaves fullscreen. Follows the current {@link WindowStyle}: {@code BORDERLESS} gives borderless
-     * fullscreen (no display mode switch), {@code STANDARD} takes the monitor exclusively (on macOS both give a frameless
-     * window the size of the screen). Leaving restores the
-     * position and size from before. Safe from any thread.
+     * Enters or leaves fullscreen on the monitor the window is mostly on. {@link #setFullscreenMode} picks borderless
+     * or exclusive. Leaving restores the position, size, frame and maximized state from before. Safe from any thread.
      */
     public void setFullscreen(boolean fullscreen) {
         windowOptions.setFullscreen(fullscreen);
+    }
+
+    /**
+     * How fullscreen covers the screen; see {@link WindowOptions#setFullscreenMode}. Safe from any thread.
+     */
+    public void setFullscreenMode(FullscreenMode mode) {
+        windowOptions.setFullscreenMode(mode);
+    }
+
+    public FullscreenMode getFullscreenMode() {
+        return windowOptions.getFullscreenMode();
     }
 
     void pushFullscreen() {
         GLFWindow g = glfWindow;
         if (g != null) {
             boolean fullscreen = windowOptions.isFullscreen();
-            boolean borderless = windowOptions.getStyle() == WindowStyle.BORDERLESS;
+            boolean borderless = windowOptions.getFullscreenMode() == FullscreenMode.BORDERLESS;
+            WindowStyle style = windowOptions.getStyle();
             boolean maximized = windowOptions.isMaximized();
             g.runOnMainThread(() -> {
-                g.applyFullscreen(fullscreen, borderless);
+                g.applyFullscreen(fullscreen, borderless, style);
                 if (!fullscreen && maximized) g.applyMaximized(true); // a maximize asked for during fullscreen, or lost to it
             });
+        }
+    }
+
+    void pushFullscreenMode() {
+        GLFWindow g = glfWindow;
+        if (g != null && windowOptions.isFullscreen()) {
+            boolean borderless = windowOptions.getFullscreenMode() == FullscreenMode.BORDERLESS;
+            WindowStyle style = windowOptions.getStyle();
+            g.runOnMainThread(() -> g.reapplyFullscreen(borderless, style));
         }
     }
 

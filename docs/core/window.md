@@ -37,10 +37,11 @@ drives one `Window`: passing the same instance to a second window throws.
 |---|---|---|
 | `new WindowOptions(title)` / `setTitle(String)` | none | The OS window title. **Live** |
 | `setDimensions(width, height)`, `setWidth(int)`, `setHeight(int)` | `0, 0` | The size of the window. Set this, or you get a zero-size window. **Live:** resizes the window, and `onResize` fires |
-| `setFullscreen(boolean)` | `false` | Covers the primary monitor. On Windows and Linux a `STANDARD` window takes the monitor exclusively and a `BORDERLESS` one is borderless fullscreen; macOS always uses a frameless window the size of the screen (no display mode switch). **Live:** leaving restores the earlier position and size, and the maximized state |
+| `setFullscreen(boolean)` | `false` | Covers the monitor the window is mostly on, the way `setFullscreenMode` says. **Live:** leaving restores the earlier position, size, frame and maximized state |
+| `setFullscreenMode(FullscreenMode)` | follows the style | `BORDERLESS`: a frameless window the size of the monitor, with no display mode switch, whatever the window's style. `EXCLUSIVE`: takes the monitor at its current video mode. Until set, a `BORDERLESS` style gives `BORDERLESS` and a `STANDARD` one `EXCLUSIVE`; `null` goes back to that. macOS always uses the frameless window. **Live:** a fullscreen window switches to the new mode at once |
 | `setMaximized(boolean)` | `false` | Starts maximized, or maximizes and restores the live window. Ignored by a window that isn't resizable. During fullscreen the request waits until fullscreen ends. `isMaximized()` also follows the user's own title bar clicks. **Live** |
 | `setStyle(WindowStyle)` | `STANDARD` | `BORDERLESS` removes the title bar, title and close/minimize/maximize controls. **Live** |
-| `setWindowed(boolean)` | `true` | `false` is `BORDERLESS`, `true` is `STANDARD`. With `setFullscreen(true)` it gives borderless fullscreen. **Live** |
+| `setWindowed(boolean)` | `true` | `false` is `BORDERLESS`, `true` is `STANDARD`. **Live** |
 | `setAlwaysOnTop(boolean)` | `false` | Keeps the window above others. **Live** |
 | `setVsync(boolean)` | `true` | On: frames follow the display refresh and `maxFPS` is ignored. Off: the loop runs at `maxFPS`. **Live,** picked up next frame |
 | `setShowCursor(boolean)` | `true` | `false` hides the OS cursor over the window (it still moves freely). **Live** |
@@ -84,6 +85,24 @@ new one with the API asked for, at the same size and position. The `Window` itse
   `IllegalStateException` from the setter and leaves the option as it was.
 - Setting the API a window already uses does nothing.
 
+## Fullscreen
+
+A window with a title bar can go borderless fullscreen and get its title bar back when it leaves. The usual display
+setting of a game is three choices:
+
+```java nocompile
+switch (choice) {
+    case WINDOWED -> window.setFullscreen(false);
+    case BORDERLESS -> { window.setFullscreenMode(FullscreenMode.BORDERLESS); window.setFullscreen(true); }
+    case EXCLUSIVE -> { window.setFullscreenMode(FullscreenMode.EXCLUSIVE); window.setFullscreen(true); }
+}
+```
+
+Fullscreen covers the monitor the window overlaps most, so a window on a second screen stays there. A minimized
+window, or one on a system that does not report window positions (Wayland), goes to the primary monitor. Changing
+the mode of a fullscreen window switches it on the same monitor and keeps the windowed bounds it returns to. A
+`setStyle` while fullscreen applies when fullscreen ends.
+
 ## Window styles at runtime
 
 `WindowStyle` is `STANDARD` (normal OS frame) or `BORDERLESS` (no title bar, title or window controls). These `Window` methods work while the app is running, from any thread. The ones that match a `WindowOptions` setter are
@@ -98,7 +117,8 @@ the same call by another name:
 | `setAlwaysOnTop(boolean)` | Floats above other windows |
 | `setIcon(Image)` | Changes the icon (Dock icon on macOS) |
 | `setResizable(boolean)` | Allows or forbids user resizing; `setSize` still works |
-| `setFullscreen(boolean)` | Enters or leaves fullscreen and remembers the windowed bounds. See the `setFullscreen` row of the options table for what each style gives |
+| `setFullscreen(boolean)` | Enters or leaves fullscreen and remembers the windowed bounds |
+| `setFullscreenMode(FullscreenMode)` | Borderless or exclusive fullscreen, apart from the frame. See [Fullscreen](#fullscreen) |
 | `setPosition(x, y)` | Moves the top-left corner, in screen coordinates |
 | `setSizeLimits(minW, minH, maxW, maxH)` | Limits user resizing. A negative value means no limit on that side |
 | `setOpacity(float)` | 0 to 1 for the whole window. Not supported everywhere |

@@ -21,6 +21,7 @@ public class WindowOptions {
     private volatile int width, height;
     private volatile int designWidth, designHeight; // what the window was asked to open at; see markOpened
     private volatile boolean fullscreen = false;
+    private volatile FullscreenMode fullscreenMode = null; // null: follow the style
     private volatile boolean maximized = false;
     private volatile WindowStyle style = WindowStyle.STANDARD;
     private volatile boolean alwaysOnTop = false;
@@ -116,16 +117,35 @@ public class WindowOptions {
     }
 
     /**
-     * Enters or leaves fullscreen. Follows the current {@link WindowStyle}: {@code BORDERLESS} gives borderless
-     * fullscreen (no display mode switch), {@code STANDARD} takes the monitor exclusively (on macOS both give a frameless
-     * window the size of the screen). Leaving restores the
-     * position and size from before.
+     * Enters or leaves fullscreen on the monitor the window is mostly on. {@link #setFullscreenMode} picks borderless
+     * or exclusive. Leaving restores the position, size, frame and maximized state from before.
      */
     public WindowOptions setFullscreen(boolean fullscreen) {
         this.fullscreen = fullscreen;
         Window w = window;
         if (w != null) w.pushFullscreen();
         return this;
+    }
+
+    /**
+     * How fullscreen covers the screen. Until it is set it follows the {@link WindowStyle}: a {@code BORDERLESS} window
+     * goes {@link FullscreenMode#BORDERLESS borderless}, a {@code STANDARD} one {@link FullscreenMode#EXCLUSIVE exclusive}.
+     * Null goes back to following the style. On a window that is fullscreen it leaves and enters again with the new mode.
+     */
+    public WindowOptions setFullscreenMode(FullscreenMode mode) {
+        this.fullscreenMode = mode;
+        Window w = window;
+        if (w != null) w.pushFullscreenMode();
+        return this;
+    }
+
+    /**
+     * The mode fullscreen uses: the one set with {@link #setFullscreenMode}, or else the one the style gives.
+     */
+    public FullscreenMode getFullscreenMode() {
+        FullscreenMode mode = fullscreenMode;
+        if (mode != null) return mode;
+        return style == WindowStyle.BORDERLESS ? FullscreenMode.BORDERLESS : FullscreenMode.EXCLUSIVE;
     }
 
     /**
