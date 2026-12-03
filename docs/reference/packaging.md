@@ -109,6 +109,9 @@ installer=false
 | `proguard` | downloaded | With `obfuscate`, a `proguard.jar` or ProGuard folder to use instead |
 | `encryptStrings` | `false` | `true` [encrypts the string literals](#encrypting-strings) of your app's jar |
 | `encryptJars` | none | With `encryptStrings`, other jars of yours to encrypt, by file name, comma separated, e.g. `mylib-1.0.0.jar` |
+| `aidsfuscate` | `false` | `true` [hardens the control flow, constants and references](#hardening-with-aidsfuscator) of your app's jar with Aidsfuscator, beyond `obfuscate`'s renaming |
+| `aidsfuscateJars` | none | With `aidsfuscate`, other jars of yours to harden, by file name, comma separated |
+| `aidsfuscator` | downloaded | With `aidsfuscate`, an `aidsfuscator.jar` or its folder to use instead |
 | `mainJar` | the jar Maven builds | Only for a project that builds more than one jar |
 
 Paths in the file (`icon`, `content`, `output`, `obfuscateRules`) are relative to the project. A line starting with `#` is a comment, and
@@ -293,6 +296,8 @@ no `--platform` it builds this computer's. Keep `--output` short: Windows paths 
 | `--obfuscate-jar <file>`, `--obfuscate-rules <file>`, `--proguard <path>` | With `--obfuscate`: another jar to rename in, a rules file, a ProGuard of your own; see [there](#renaming-with-proguard) |
 | `--encrypt-strings` | [Encrypt the string literals](#encrypting-strings) of the main jar |
 | `--encrypt-jar <file>` | With `--encrypt-strings`, another jar of yours in the input folder to encrypt; repeat for several |
+| `--aidsfuscate` | [Harden the control flow, constants and references](#hardening-with-aidsfuscator) of the main jar with Aidsfuscator, beyond `--obfuscate`'s renaming |
+| `--aidsfuscate-jar <file>`, `--aidsfuscator <path>` | With `--aidsfuscate`: another jar to harden, an Aidsfuscator of your own; see [there](#hardening-with-aidsfuscator) |
 
 ### Renaming with ProGuard
 
@@ -396,6 +401,30 @@ stays in the jar that declares it until that jar is encrypted too.
 The cost is a bigger jar (random text does not compress) and a little time the first time each string is used: in a
 test with 5,000 strings, all used at once, the jar grew by about 90 bytes a string and the first use took about 50 ms
 longer on a desktop CPU.
+
+### Hardening with Aidsfuscator
+
+`aidsfuscate=true` (`-Aidsfuscate` for `package-app.ps1`, `--aidsfuscate` for the packager) goes beyond `obfuscate`'s
+renaming: it flattens and shuffles your app's control flow, encrypts its strings and integers its own way, obfuscates
+method and field references, and adds a class-hash integrity check that breaks its own constants if the class is
+edited afterward. The copies that ship are changed; your build's own jars are not. With renaming and string encryption
+on too, it runs last, so it goes deeper into what they left alone.
+
+The work is done by [Aidsfuscator](https://github.com/LvStrnggg/aidsfuscator), which is not part of RenGL. No license
+is published for it, only a public GitHub release meant to be downloaded and run as it is here: the packager downloads
+release 2.10.0 the first time, checks its SHA-256, keeps it in `~/.rengl/aidsfuscator` and runs it as a program of its
+own. Without internet access, unpack it yourself and set `aidsfuscator=` (`--aidsfuscator`) to its folder.
+
+Unlike ProGuard, Aidsfuscator cannot be told to keep a name by what a class extends, implements or is annotated with,
+so the packager never asks it to rename or trim a class, field or method, or to salt a method or class (which adds a
+parameter to it): that would need the same rules as [renaming](#renaming-with-proguard), and a salted method's new
+parameter has nothing to warn a caller it cannot see. Nothing's name, signature or modifier changes, so there is
+nothing here to test the way a renamed app needs testing.
+
+| Option | What it does |
+|---|---|
+| `aidsfuscateJars` / `--aidsfuscate-jar` | Other jars of yours to harden too, by file name |
+| `aidsfuscator` / `--aidsfuscator` | An `aidsfuscator.jar` or its folder to use instead of the downloaded one |
 
 ### Installers
 
@@ -653,6 +682,12 @@ arm64 image was run on a Mac and works. Not checked:
   file with its own component, and the entity, widgets and 3D demos with the examples' jar renamed, which showed their
   windows. Nothing in them was clicked. A rules file, `-applymapping` and `retrace` were each tried once. Not tried: Linux
   or macOS images, a `rengl-ui-file` layout with handlers, `obfuscateJars`, and the setup made from a renamed app.
+- **Hardening with Aidsfuscator** was tested on Windows, together with renaming and string encryption: a small app with
+  a class implementing an interface from a separate library jar, and the examples' jar, renamed and string-encrypted
+  first, which showed its window; nothing in it was clicked. The interaction with string encryption's dynamic constants
+  was the one real failure found (`translateConcat` is off because of it, see the source). Multi-release library jars
+  (such as LWJGL's) are read with their `META-INF/versions/**` classes left out, the same as ProGuard reads them. Not
+  tried: Linux or macOS images, `aidsfuscateJars`, and the setup made from a hardened app.
 - **Updating a project** was tested on Windows by setting a small project up with the 0.1.0 script, running `-Init` and
   `-Update` of this version on it, and building it. The rewriting of `package.sh` is covered by tests, not by a run on
   macOS or Linux.

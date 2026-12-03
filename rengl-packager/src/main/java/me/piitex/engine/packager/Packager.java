@@ -72,6 +72,13 @@ public final class Packager {
               --encrypt-strings        Encrypt the string literals of the main jar, so they cannot be read out of its class
                                        files. A deterrent, not secure storage: the code that decrypts them ships with the app
               --encrypt-jar <file>     With --encrypt-strings: another jar of yours in the input folder to encrypt; repeat
+              --aidsfuscate            Go beyond --obfuscate's renaming with Aidsfuscator %s: flattens and shuffles the main
+                                       jar's control flow, encrypts its strings and integers its own way, salts its methods
+                                       and classes, obfuscates references, and adds a class-hash integrity check. Downloaded
+                                       the first time; never renames or trims anything, so it adds nothing for code found by
+                                       name. No license is published for it: it is a public GitHub release meant to be run
+              --aidsfuscate-jar <file> With --aidsfuscate: another jar of yours in the input folder to harden; repeat
+              --aidsfuscator <path>    With --aidsfuscate: an aidsfuscator.jar or its folder to use instead of downloading
               --installer              Write an installer instead of the .zip / .tar.gz where there is one: a setup.exe
                                        for Windows (folder, desktop and Start menu shortcuts, uninstaller; run it with
                                        /S for a silent install) and a .deb and an .rpm for Linux. macOS keeps its .tar.gz
@@ -83,7 +90,7 @@ public final class Packager {
                                        that cannot open it
               --no-archive             Leave the folders; do not write the .zip / .tar.gz files (or installers)
               --help
-            """.formatted(Platform.all(), Obfuscator.VERSION);
+            """.formatted(Platform.all(), Obfuscator.VERSION, Aidsfuscator.VERSION);
 
     private Packager() {
     }
@@ -164,10 +171,13 @@ public final class Packager {
         List<String> obfuscate = chosenJars(options, "obfuscate", "obfuscate-jar", input, mainJar);
         List<Path> rules = rulesFiles(options);
         List<String> encrypt = chosenJars(options, "encrypt-strings", "encrypt-jar", input, mainJar);
+        List<String> aidsfuscate = chosenJars(options, "aidsfuscate", "aidsfuscate-jar", input, mainJar);
+        if (!options.containsKey("aidsfuscate") && options.containsKey("aidsfuscator")) throw new IllegalArgumentException("--aidsfuscator needs --aidsfuscate");
 
         Files.createDirectories(output);
         Path obfuscatedDir = obfuscate.isEmpty() ? null : Files.createTempDirectory(output, ".obfuscated-");
         Path encryptedDir = encrypt.isEmpty() ? null : Files.createTempDirectory(output, ".encrypted-");
+        Path aidsfuscatedDir = aidsfuscate.isEmpty() ? null : Files.createTempDirectory(output, ".aidsfuscated-");
         try {
             // Renaming comes first: it cannot follow a name once the string that holds it is encrypted.
             if (obfuscatedDir != null) {
@@ -178,10 +188,16 @@ public final class Packager {
                 allJars = obfuscate(allJars, obfuscate, app.mainClass(), rules, jmods, mapping, proguard, obfuscatedDir);
             }
             if (encryptedDir != null) allJars = encryptStrings(allJars, encrypt, encryptedDir);
+            // Last, since it never renames anything: it only goes deeper into what ProGuard and StringEncryptor left alone.
+            if (aidsfuscatedDir != null) {
+                Path aidsfuscator = options.containsKey("aidsfuscator") ? Path.of(required(options, "aidsfuscator")).toAbsolutePath() : null;
+                allJars = aidsfuscate(allJars, aidsfuscate, aidsfuscator, aidsfuscatedDir);
+            }
             buildPlatforms(app, platforms, allJars, modules, jdkFinder, output, archive, installer, installerUi);
         } finally {
             if (obfuscatedDir != null) deleteTree(obfuscatedDir);
             if (encryptedDir != null) deleteTree(encryptedDir);
+            if (aidsfuscatedDir != null) deleteTree(aidsfuscatedDir);
         }
         System.out.println("\nDone. The results are in " + output);
     }
@@ -298,6 +314,30 @@ public final class Packager {
         return result;
     }
 
+    /** The app's jars with the named ones replaced, in place, by copies in {@code dir} that Aidsfuscator has hardened. */
+    private static List<Path> aidsfuscate(List<Path> jars, List<String> names, Path aidsfuscator, Path dir) throws IOException, InterruptedException {
+        System.out.println("Hardening control flow, constants and references with Aidsfuscator");
+        Path program = Aidsfuscator.program(aidsfuscator, Path.of(System.getProperty("user.home"), ".rengl", "aidsfuscator"));
+        List<Path> result = new ArrayList<>(jars);
+        for (int i = 0; i < result.size(); i++) {
+            Path jar = result.get(i);
+            String name = jar.getFileName().toString();
+            if (!names.contains(name)) continue;
+            Path libs = dir.resolve(name + ".libs");
+            Files.createDirectories(libs);
+            for (int j = 0; j < result.size(); j++) {
+                Path other = result.get(j);
+                if (j != i && Platform.classify(other.getFileName().toString()) instanceof Platform.JarTarget.Any) {
+                    Aidsfuscator.copyLibrary(other, libs.resolve(other.getFileName()));
+                }
+            }
+            Path copy = dir.resolve(name);
+            Aidsfuscator.run(program, jar, copy, libs, dir.resolve(name + ".work"));
+            result.set(i, copy);
+        }
+        return result;
+    }
+
     private static final String INSTALLER_JAR_SUFFIX = "-ui.jar";   // rengl-packager-<version>-ui.jar
 
     private static Path installerUi(Map<String, List<String>> options) {
@@ -382,7 +422,7 @@ public final class Packager {
         }
     }
 
-    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer", "obfuscate", "encrypt-strings");
+    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer", "obfuscate", "encrypt-strings", "aidsfuscate");
 
     private static Map<String, List<String>> parse(String[] args) {
         Map<String, List<String>> options = new TreeMap<>();

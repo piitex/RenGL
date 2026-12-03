@@ -121,7 +121,8 @@ final class Obfuscator {
         Files.move(program, lib.resolve(PROGRAM), StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private static String sha256(Path file) throws IOException {
+    /** Also used by {@link Aidsfuscator}, which is checked against a GitHub release's own published digest the same way. */
+    static String sha256(Path file) throws IOException {
         try (InputStream in = Files.newInputStream(file)) {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] buffer = new byte[1 << 16];

@@ -68,8 +68,9 @@ class ProjectUpdateTest {
 
             String settings = Files.readString(config);
             assertTrue(settings.startsWith(String.join("\r\n", OLD_SETTINGS) + "\r\n"), settings);
-            assertTrue(settings.endsWith("# encryptStrings=true\r\n"), settings);
+            assertTrue(settings.endsWith("# aidsfuscate=true\r\n"), settings);
             assertEquals(1, settings.split("# encryptStrings=true", -1).length - 1, "added once: " + settings);
+            assertEquals(1, settings.split("# aidsfuscate=true", -1).length - 1, "added once: " + settings);
             assertEquals(oldLauncher(home), Files.readString(launcher), "only the script's path changes");
         }
     }
