@@ -102,7 +102,7 @@ installer=false
 | `fileAssociation` | none | A type the app opens, `ext,mime,description`. Give the line once per type |
 | `shellVerb` | none | An Explorer right-click entry, `target\|id\|label\|args`. Give the line once per entry |
 | `documentTypes` | none | A file, relative to the project, of macOS `Info.plist` document types |
-| `output` | `dist\app-images` | Where the results go. Keep it short |
+| `output` | `dist\app-images` | Where the results go, in a folder per `version`. Keep it short |
 | `obfuscate` | `false` | `true` [renames the classes, methods and fields](#renaming-with-proguard) in your app's jar with ProGuard |
 | `obfuscateJars` | none | With `obfuscate`, other jars of yours to rename in, by file name, comma separated |
 | `obfuscateRules` | none | With `obfuscate`, ProGuard rules files of yours, comma separated, e.g. `proguard.pro` |
@@ -144,15 +144,19 @@ or `sh /path/to/RenGL/rengl-packager/package-app.sh --help` lists them. You can 
 Maven comes from the project's own wrapper (`mvnw.cmd`, or `mvnw` on macOS and Linux) when it has one, else from the
 RenGL folder's wrapper, else from `mvn` on the `PATH`. `package-app.ps1` also runs in PowerShell 7 on macOS and Linux.
 
-**4. Take the result** from the `dist\app-images` folder of your project:
+**4. Take the result** from the `dist\app-images` folder of your project. Each version has a folder of its own, so
+building 1.1.0 leaves the files of 1.0.0 as they were. Building the same version again replaces its files.
 
 ```
 dist\app-images\
-    MyApp-1.0.0-windows-x64.zip          unzip and run MyApp.exe
-    MyApp-1.0.0-linux-x64.tar.gz         extract and run bin/MyApp
-    MyApp-1.0.0-macos-arm64.tar.gz       extract and open MyApp.app
-    windows-x64\MyApp\                   the same, as folders
-    ...
+    1.0.0\
+        MyApp-1.0.0-windows-x64.zip          unzip and run MyApp.exe
+        MyApp-1.0.0-linux-x64.tar.gz         extract and run bin/MyApp
+        MyApp-1.0.0-macos-arm64.tar.gz       extract and open MyApp.app
+        windows-x64\MyApp\                   the same, as folders
+        ...
+    1.1.0\
+        ...
 ```
 
 With `installer=true` or `-Installer true`, the Windows `.zip` becomes `MyApp-1.0.0-windows-x64-setup.exe` and each Linux
@@ -260,9 +264,9 @@ On macOS or Linux it is the same command, with `~/.m2/...` for the path and `\` 
 `--enable-native-access=ALL-UNNAMED` it still works, but Java prints a warning about setting the icon. It writes:
 
 ```
-dist/windows-x64/MyApp/                 dist/MyApp-1.0.0-windows-x64.zip
-dist/linux-x64/MyApp/                   dist/MyApp-1.0.0-linux-x64.tar.gz
-dist/macos-arm64/MyApp.app/             dist/MyApp-1.0.0-macos-arm64.tar.gz
+dist/1.0.0/windows-x64/MyApp/           dist/1.0.0/MyApp-1.0.0-windows-x64.zip
+dist/1.0.0/linux-x64/MyApp/             dist/1.0.0/MyApp-1.0.0-linux-x64.tar.gz
+dist/1.0.0/macos-arm64/MyApp.app/       dist/1.0.0/MyApp-1.0.0-macos-arm64.tar.gz
 ```
 
 The `.tar.gz` files keep their executable bits even when built on Windows. `--platform all` builds all five, and with
@@ -341,7 +345,7 @@ and set `obfuscateRules=proguard.pro` (`--obfuscate-rules`). They are ordinary
 If ProGuard stops with warnings about classes it cannot find, and your app never uses them (an optional dependency of a
 library of yours), add `-dontwarn` lines to the same file.
 
-**The mapping file.** Each build writes `dist\app-images\mapping\<name>-<version>.txt`, which says what every new name
+**The mapping file.** Each build writes `dist\app-images\<version>\mapping\<name>-<version>.txt`, which says what every new name
 stood for. **Keep it for every release you ship, and do not ship it.** A build of the same version writes over it. With it,
 ProGuard's `retrace` reads a stack trace from a user:
 

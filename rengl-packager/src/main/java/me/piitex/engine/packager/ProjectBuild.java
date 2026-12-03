@@ -114,7 +114,8 @@ final class ProjectBuild {
               -FileAssociation <a>    ext[,mime[,description]]; repeat for several
               -ShellVerb <v>          target|id|label|args, an Explorer right-click entry of the Windows setup; repeat
               -DocumentTypes <file>   macOS Info.plist document types, relative to the project
-              -Output <dir>           Where to write, relative to the project. Default: dist/app-images
+              -Output <dir>           Where to write, relative to the project, in a folder per version.
+                                      Default: dist/app-images
               -Obfuscate              Rename the classes, methods and fields of the app's jar with ProGuard
               -ObfuscateJars <files>  With -Obfuscate: other jars of yours to rename in, by file name; comma separated
               -ObfuscateRules <files> With -Obfuscate: ProGuard rules files of yours, relative to the project; comma separated

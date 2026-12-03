@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rengl-packager`: each version is now written to a folder of its own, such as `dist\app-images\1.2.0`, so the files of different releases no longer mix. Scripts that pick the results up from the output folder need the version added to their path. Files from earlier builds stay where they are.
 - `rengl-packager`: `obfuscate=true` (`--obfuscate`) renames the classes, methods and fields in your app's jar with ProGuard, which is downloaded the first time (GPL-2.0, not part of RenGL). The names the JDK and RenGL look up are kept, and `obfuscateRules` adds your own. See [Renaming with ProGuard](docs/reference/packaging.md#renaming-with-proguard).
 - `rengl-packager`: `-Update` (`--update`) brings a project set up by an earlier version up to date: your settings stay, new ones are listed commented out, and `package.cmd` or `package.sh` is pointed at this RenGL folder. Running `-Init` again does the same instead of stopping with an error. See [Updating a project](docs/reference/packaging.md#updating-a-project).
 - `rengl-packager`: `encryptStrings=true` (`--encrypt-strings`) encrypts the string literals of your app's jar, so they cannot be read out of its class files. It is a deterrent, not secure storage. See [Encrypting strings](docs/reference/packaging.md#encrypting-strings).

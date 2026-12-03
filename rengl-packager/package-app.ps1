@@ -14,7 +14,7 @@
         package.cmd
 
     It builds the project with Maven, collects the jars and every platform's natives into target\input, and runs the RenGL
-    packager. The result is in dist\app-images\ of the project: a folder and an archive per platform, or with
+    packager. The result is in dist\app-images\<version>\ of the project: a folder and an archive per platform, or with
     installer=true (or -Installer true) a setup.exe (Windows) and a .deb (Linux) in place of the .zip and .tar.gz. macOS
     always gets a .tar.gz.
 
@@ -124,8 +124,8 @@
     With EncryptStrings: other jars of yours to encrypt, by file name. Repeat or comma separate. File setting: encryptJars.
 
 .PARAMETER Output
-    Where to write, relative to the project. Default: dist\app-images. Keep it short; Windows paths over about 260
-    characters fail. File setting: output.
+    Where to write, relative to the project; each version gets a folder of its own in it. Default: dist\app-images. Keep
+    it short; Windows paths over about 260 characters fail. File setting: output.
 #>
 param(
     [switch]$Init,

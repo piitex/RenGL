@@ -40,7 +40,7 @@ public final class Packager {
 
             Optional
               --platform <list>        Comma-separated: %s, or "all". Default: this machine's
-              --output <dir>           Where to write. Default: app-images
+              --output <dir>           Where to write, in a folder per --app-version. Default: app-images
               --app-version <x.y.z>    Default: 1.0.0
               --vendor <text>          --description <text>
               --identifier <id>        macOS bundle id. Default: me.rengl.<name>
@@ -63,7 +63,8 @@ public final class Packager {
               --jdk <platform>=<path>  Use this JDK for a platform instead of downloading Corretto's jmods; repeat
               --obfuscate              Rename the classes, methods and fields of the main jar with ProGuard, so decompiled
                                        code is hard to follow. Downloads ProGuard %s (GPL-2.0) the first time. Writes the
-                                       names' mapping into <output>/mapping: keep it to read stack traces, never ship it
+                                       names' mapping into <output>/<version>/mapping: keep it to read stack traces,
+                                       never ship it
               --obfuscate-jar <file>   With --obfuscate: another jar of yours in the input folder to rename in; repeat
               --obfuscate-rules <file> With --obfuscate: a ProGuard rules file of yours, such as -keep lines for names your
                                        code looks up; repeat
@@ -122,8 +123,14 @@ public final class Packager {
         String mainJar = required(options, "main-jar");
         if (!Files.isRegularFile(input.resolve(mainJar))) throw new IllegalArgumentException(mainJar + " is not in " + input);
 
+        String version = single(options, "app-version", "1.0.0");
+        // The version names a folder of the output.
+        if (version.isBlank() || version.chars().anyMatch(c -> c < ' ' || "\\/:*?\"<>|".indexOf(c) >= 0) || version.endsWith(".") || version.endsWith(" ")) {
+            throw new IllegalArgumentException("--app-version '" + version + "' cannot name a folder: leave out \\ / : * ? \" < > | and do not end it with a dot or space");
+        }
+
         AppSpec app = new AppSpec(name,
-                single(options, "app-version", "1.0.0"),
+                version,
                 single(options, "vendor", ""),
                 single(options, "description", name),
                 single(options, "identifier", "me.rengl." + name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-")),
@@ -136,7 +143,8 @@ public final class Packager {
                 options.containsKey("document-types") ? PlistFragment.documentTypes(Path.of(required(options, "document-types")).toAbsolutePath()) : "");
 
         List<Platform> platforms = platforms(single(options, "platform", ""));
-        Path output = Path.of(single(options, "output", "app-images")).toAbsolutePath();
+        // A folder per version, so the files of one release never mix with those of another.
+        Path output = Path.of(single(options, "output", "app-images")).toAbsolutePath().resolve(app.version());
         boolean archive = !options.containsKey("no-archive");
         Path installerUi = installerUi(options);
         boolean installer = options.containsKey("installer") || installerUi != null;
@@ -175,7 +183,7 @@ public final class Packager {
             if (obfuscatedDir != null) deleteTree(obfuscatedDir);
             if (encryptedDir != null) deleteTree(encryptedDir);
         }
-        System.out.println("\nDone.");
+        System.out.println("\nDone. The results are in " + output);
     }
 
     private static void buildPlatforms(AppSpec app, List<Platform> platforms, List<Path> allJars, List<String> modules, Jdks jdkFinder,
