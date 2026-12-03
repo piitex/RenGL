@@ -104,8 +104,8 @@ unavailable, nothing starts, and the built-in upscaler is still there. On a Mac,
 of macOS.
 
 What has and hasn't been run: FSR 3, DLSS, both frame generations and Ray Reconstruction have run on a Windows machine
-with an NVIDIA RTX 4090. FSR 4 is requested on the AMD GPUs that offer it but has never run on one, MetalFX was written without
-a Mac to try it on, Intel XeSS is not supported, and ray tracing has only been checked on NVIDIA.
+with an NVIDIA RTX 4090, and MetalFX and the shader ray tracing path on an Apple M5. FSR 4 is requested on the AMD GPUs that
+offer it but has never run on one, Intel XeSS is not supported, and ray tracing has not been tried on an AMD or Intel GPU.
 
 ## Modules
 
@@ -119,7 +119,7 @@ all-in-one jar for licensing reasons. `io.github.piitex:RenGL` pulls in all the 
 <dependency>
     <groupId>io.github.piitex</groupId>
     <artifactId>rengl-core</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -196,7 +196,7 @@ used RenEngine, except that a layout is now a subclass of `Container` and there 
 
 ## Project status
 
-RenGL is actively developed and used for my own apps and games. It is not on Maven Central yet, and the API can still
+RenGL is actively developed and used for my own apps and games. It is on Maven Central as `io.github.piitex`, and the API can still
 change. The demos have been run on macOS (Metal), Windows (OpenGL and Vulkan) and Linux, with no problems. AMD and Intel GPUs on Windows, and arm64 Windows, have not been tried. The video player decodes H.264, HEVC and AAC through the system: AVFoundation on macOS, Media Foundation on Windows and GStreamer on Linux. Where the system has no decoder it plays the formats RenGL decodes itself. See [known limitations](docs/reference/known-limitations.md) for the full list.
 
 There is a test suite of over 1,700 test methods, run with `./mvnw test`. The 3D tests draw on a real GPU, with both

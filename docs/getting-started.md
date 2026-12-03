@@ -17,7 +17,7 @@ RenGL is a set of Maven modules. Start with `rengl-core` and add the others when
 <dependency>
     <groupId>io.github.piitex</groupId>
     <artifactId>rengl-core</artifactId>
-    <version>0.1.1</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -26,12 +26,12 @@ That is the Java side. The native libraries (LWJGL's and Skiko's) are a separate
 
 ## Setting up a Maven project
 
-RenGL is not on Maven Central yet, so there are two steps: put the engine in your local Maven repository, then write a
-`pom.xml` that picks the natives for each platform.
+RenGL is on Maven Central, so a project only needs a `pom.xml` that picks the natives for each platform.
 
-### 1. Install the engine
+### Using an unreleased build
 
-Once, in the folder you cloned RenGL into (`mvnw.cmd` on Windows):
+Skip this to use a release. To build against the source instead, put the engine in your local Maven repository, in the
+folder you cloned RenGL into (`mvnw.cmd` on Windows), and give your pom the version the clone has:
 
 ```bash
 ./mvnw install -DskipTests
@@ -51,7 +51,7 @@ Maven Central, so this needs the internet but no other operating system. The pla
 (`./mvnw install -DskipTests -Dnatives.platform=all` installs the engine and the natives artifacts in one go.) Repeat
 all of it when you update the engine.
 
-### 2. Write the pom
+### The pom
 
 A project depends on the engine twice: the engine jars, and the `rengl-natives-<platform>` artifact, which brings the
 native libraries. The platform comes from a property that one profile per platform sets, so the same `pom.xml` builds
@@ -71,7 +71,7 @@ on Windows, Linux and macOS:
         <maven.compiler.source>25</maven.compiler.source>
         <maven.compiler.target>25</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <rengl.version>0.1.1</rengl.version>
+        <rengl.version>0.2.0</rengl.version>
         <!-- JVM flags for running the app. The macOS profiles below add -XstartOnFirstThread. -->
         <rengl.jvmargs>--enable-native-access=ALL-UNNAMED</rengl.jvmargs>
     </properties>
@@ -168,10 +168,10 @@ LWJGL natives the engine's modules use (GLFW, OpenGL, stb, OpenAL, Opus, assimp,
 you take.
 
 To build for a platform other than the one you are on, name it yourself instead of letting a profile pick it:
-`mvn -Drengl.natives=linux package`. That platform's artifact has to be in your local repository (step 1).
+`mvn -Drengl.natives=linux package`.
 
-Run `mvn help:active-profiles` to see which profile Maven picked. If the build says it cannot find
-`rengl-natives-...`, that platform's natives artifact was not installed.
+Run `mvn help:active-profiles` to see which profile Maven picked. If a build against an unreleased version says it cannot
+find `rengl-natives-...`, that platform's [natives artifact was not installed](#using-an-unreleased-build).
 
 ### Taking only some modules
 

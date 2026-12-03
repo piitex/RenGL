@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - RenGL is now open source under the Apache License, Version 2.0, replacing the RenGL Open-Source-Game License 1.0. Closed-source and commercial use are allowed. 0.1.1 and earlier stay under the license they were released with. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+- `rengl-3d`: levels of detail. `Mesh.generateLods` makes simpler levels with meshoptimizer, hand-made ones come from `Mesh.addLod`, `_LODn` node names or glTF `MSFT_lod`, and the scene picks one per node and instance by its error on screen, with a dithered change of level and picture cards for the far distance. On Vulkan, virtual geometry picks clusters of a dense mesh on the GPU. See [Levels of detail](docs/3d/lod.md).
+- `TableView` columns can show live controls in their cells (`Column.setCellWidget`), and `ListBox` rows can too (`ListBox.setRowWidget`). See [Controls in cells](docs/containers/table-view.md#controls-in-cells).
+- `TreeTableView`, a `TableView` whose rows form a tree, with rows that can be dragged to reorder or reparent them. See [Tree tables](docs/containers/table-view.md#tree-tables).
+- Windows now open centered on the primary monitor, counting the title bar and borders. `WindowOptions.setCentered(false)` leaves the placing to the OS as before.
+- A light scene with vsync on no longer gets stuck at 60 fps, and a window throttled in the background or minimized no longer spins a CPU core while it waits.
+- Physics: a box dropped flat bounces flat, stacks of small or bouncy boxes stay standing instead of shaking apart, and slow bodies that nothing holds keep moving.
+- `rengl-packager`: projects can be packaged from macOS and Linux (`package-app.sh`, `install-natives.sh`), the project build having moved into the packager jar. `package-app.ps1` now puts the other platforms' natives where the build looks for them, and finds the engine's version more reliably. See [Packaging](docs/reference/packaging.md).
+- The ray tracing shader path and the MetalFX upscaler have now run on an Apple M5.
 
 - Keyboard use and accessibility. `ButtonOverlay`, `CheckBoxOverlay`, `RadioButtonOverlay`, `LinkOverlay` and `SliderOverlay` are now Tab stops: Space or Enter (a gamepad's A) uses them, the arrows, Home and End move a slider, and a focus ring shows where focus is when Tab brought it there. They do not take focus from a click and leave every other key to the game, so a button on a HUD does not break WASD (`Activatable`, and `Focusable.grabsKeyboard()` and `handlesKey()`). Tab scrolls a `ScrollContainer` so the focused control is in view (`ScrollContainer.scrollIntoView`). Apps that took Tab for their own use are unaffected while nothing has focus; one with buttons now gets those as Tab stops.
 - Every element has an accessible role, name, description and value (`Element.setAccessibleName`, `setLabelledBy`, `setAccessibleRole`, `setAccessibleHidden`), and `AccessibilityTree.snapshot(window)` reads a window into a tree of `AccessibleNode`s. `Window.setAccessibilityHost` takes an `AccessibilityHost` that hears focus moves, value changes and `Window.announce(...)`; toasts announce themselves.
