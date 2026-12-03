@@ -162,6 +162,10 @@ public class TextFlowOverlay extends TextOverlay implements Scrollable, Draggabl
         this.linkHandler = handler;
     }
 
+    Consumer<String> linkHandler() {
+        return linkHandler;
+    }
+
     @Override
     public CursorMode getCursorMode() {
         if (!isEffectivelyDisabled() && !hrefs.isEmpty() && hrefAt(toLocalX(getPointerX()), toLocalY(getPointerY())) != null) {

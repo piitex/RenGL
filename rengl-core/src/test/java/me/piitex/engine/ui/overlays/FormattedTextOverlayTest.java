@@ -198,6 +198,18 @@ class FormattedTextOverlayTest {
     }
 
     @Test
+    void linksTurnedOffStayOffWhenTheBlocksAreBuiltAgain() {
+        String source = "[a](https://example.com/a)\n\n| [b](https://example.com/b) |\n|---|";
+        FormattedTextOverlay overlay = make(source);
+        overlay.setLinkHandler(null);
+        var off = of(overlay, TextFlowOverlay.class).getFirst().linkHandler();
+        overlay.setSource(source);
+        List<TextFlowOverlay> rebuilt = of(overlay, TextFlowOverlay.class);
+        assertEquals(2, rebuilt.size());
+        for (TextFlowOverlay flow : rebuilt) assertSame(off, flow.linkHandler(), "not back to the browser");
+    }
+
+    @Test
     void aBlockWithNoLinkDoesNotTakeClicks() {
         FormattedTextOverlay overlay = make("a **bold** word");
         assertNull(of(overlay, TextFlowOverlay.class).getFirst().getMouseClickListenerConsumer());

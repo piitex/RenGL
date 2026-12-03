@@ -87,9 +87,10 @@ public class FormattedTextOverlay extends ScrollContainer {
      * {@link TextFlowOverlay#setLinkHandler}). Null makes links do nothing.
      */
     public void setLinkHandler(java.util.function.Consumer<String> handler) {
-        this.linkHandler = handler;
+        // Kept as a handler that does nothing, since a null field means none was set and blocks built later keep the default.
+        this.linkHandler = handler == null ? address -> { } : handler;
         for (Entry entry : entries) {
-            for (TextFlowOverlay flow : entry.flows()) flow.setLinkHandler(handler == null ? address -> { } : handler);
+            for (TextFlowOverlay flow : entry.flows()) flow.setLinkHandler(linkHandler);
         }
     }
 
