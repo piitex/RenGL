@@ -112,6 +112,12 @@ final class GpuHarness {
                 rendered[0] = true;
                 actual[0] = device.api();
                 info[0] = device.name();
+                if (target.width() != viewportSize && frame == 0) {
+                    // A HiDPI display (retina) makes the target pixelScale times the viewport's size, and the checks are written for one
+                    // pixel per point, in what they measure and in which level of detail is far enough. Draw at the size they expect.
+                    viewport.setResolutionScale(viewport.getResolutionScale() * viewportSize / target.width());
+                    return;
+                }
                 if (inner != null) inner.render(device, target, delta);
                 if (++frame == frames) {
                     try {

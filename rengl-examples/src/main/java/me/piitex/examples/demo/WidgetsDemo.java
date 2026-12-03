@@ -12,6 +12,7 @@ import me.piitex.engine.ui.containers.StatusBar;
 import me.piitex.engine.ui.containers.ToastManager;
 import me.piitex.engine.ui.containers.ToolBar;
 import me.piitex.engine.ui.icons.Feather;
+import me.piitex.engine.ui.layout.HorizontalLayout;
 import me.piitex.engine.ui.layout.VerticalLayout;
 import me.piitex.engine.ui.overlays.CheckBoxOverlay;
 import me.piitex.engine.ui.overlays.ComboBoxOverlay;
@@ -143,7 +144,7 @@ public class WidgetsDemo {
         column.setSpacing(8f);
         column.setSizeToContent(false, true);
         for (String label : labels) {
-            me.piitex.engine.ui.layout.HorizontalLayout row = new me.piitex.engine.ui.layout.HorizontalLayout(300, 22);
+            HorizontalLayout row = new HorizontalLayout(300, 22);
             row.setSpacing(8f);
             row.addElement(new CheckBoxOverlay(18));
             row.addElement(new TextOverlay(label, 15f, Color.WHITE));

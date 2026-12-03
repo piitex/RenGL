@@ -31,7 +31,7 @@ public final class GlDevice implements GpuDevice {
      */
     public GlDevice(LongSupplier frames) {
         this.frames = frames;
-        if (GL.getCapabilities() == null) GL.createCapabilities();
+        GL.getCapabilities();
         if (!GL.getCapabilities().OpenGL33) {
             throw new IllegalStateException("The 3D layer needs OpenGL 3.3, this context is "
                     + glGetString(GL_VERSION));

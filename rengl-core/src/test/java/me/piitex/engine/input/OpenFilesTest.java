@@ -1,6 +1,7 @@
 package me.piitex.engine.input;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,6 +15,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class OpenFilesTest {
     private final List<List<Path>> received = new ArrayList<>();
+
+    @BeforeEach
+    void start() {
+        // An engine started by an earlier test in this JVM can leave a request behind: on macOS AppKit reports the
+        // forked test JVM's own launch arguments as files to open while GLFW starts.
+        OpenFiles.reset();
+    }
 
     @AfterEach
     void clear() {

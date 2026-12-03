@@ -119,8 +119,8 @@ final class ImpostorShaders {
     static String vertex(String inputs, String uvTransform, String frameBlock) {
         return "#version 450\n" + inputs + uvTransform + frameBlock + """
                 layout(set = 0, binding = 1) uniform Impostor { vec4 sphere; vec4 grid; };
-                layout(location = 0) out vec3 vWorldPos;
-                layout(location = 1) out vec3 vNormal;
+                layout(location = 0) out vec3 vCardWorld;
+                layout(location = 1) out vec3 vCardFacing;
                 layout(location = 2) out vec2 vUv;
                 layout(location = 3) flat out vec4 vTint;
                 layout(location = 4) flat out vec4 vParams;
@@ -153,8 +153,8 @@ final class ImpostorShaders {
                     vCardNormal0 = normals[0];
                     vCardNormal1 = normals[1];
                     vCardNormal2 = normals[2];
-                    vWorldPos = world;
-                    vNormal = seen;
+                    vCardWorld = world;
+                    vCardFacing = seen;
                     vUv = aUv;
                     vUv1 = aUv;
                     vTint = iTint;

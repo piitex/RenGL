@@ -40,6 +40,21 @@ abstract class BackendContractTest {
         return latch.getCount() == 0;
     }
 
+    /** Whether the picture shows anything but the page's white background. */
+    private static boolean painted(WebViewBackend.Frame frame) {
+        try {
+            BufferedImage img = image(frame);
+            for (int y = 0; y < img.getHeight(); y += 4) {
+                for (int x = 0; x < img.getWidth(); x += 4) {
+                    if ((img.getRGB(x, y) & 0xFFFFFF) != 0xFFFFFF) return true;
+                }
+            }
+            return false;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
     /** A picture as an image: a PNG or JPEG file, or the raw BGRA pixels of an engine that draws without encoding. */
     private static BufferedImage image(WebViewBackend.Frame frame) throws java.io.IOException {
         if (frame.encoded()) return ImageIO.read(new ByteArrayInputStream(frame.data()));
@@ -176,8 +191,9 @@ abstract class BackendContractTest {
     @Test
     void showsAPageAndSendsItsPicture() throws Exception {
         loadPage();
-        until(() -> frames.stream().anyMatch(WebViewBackend.Frame::crisp), "a lossless picture once the page settled");
-        WebViewBackend.Frame crisp = frames.stream().filter(WebViewBackend.Frame::crisp).findFirst().orElseThrow();
+        // a picture taken after the load finished can still be from before the first paint: the white page with nothing on it
+        until(() -> frames.stream().anyMatch(f -> f.crisp() && painted(f)), "a lossless picture once the page settled");
+        WebViewBackend.Frame crisp = frames.stream().filter(f -> f.crisp() && painted(f)).findFirst().orElseThrow();
         BufferedImage img = image(crisp);
         int scale = img.getWidth() / 640; // a Retina display draws twice as many pixels
         assertTrue(scale >= 1 && img.getWidth() == 640 * scale, "the picture is the page's width, times the display scale: " + img.getWidth());
@@ -190,7 +206,7 @@ abstract class BackendContractTest {
                     && Math.abs((red & 0xFF) - 0x22) < 24, "the red box is where the page put it: " + Integer.toHexString(red));
         }
         assertEquals(0xFFFFFF, img.getRGB(600 * scale, 300 * scale) & 0xFFFFFF, "and the rest is the white background");
-        assertEquals("Test page", title.get());
+        until(() -> "Test page".equals(title.get()), "the page's title"); // polled, so it can come after the picture
     }
 
     @Test
@@ -207,7 +223,7 @@ abstract class BackendContractTest {
     void aClickAndTypingReachThePage() throws Exception {
         loadPage();
         // a person can only click what has been shown, and a slow machine may not have drawn the page yet
-        until(() -> frames.stream().anyMatch(WebViewBackend.Frame::crisp), "the page was shown before it was clicked");
+        until(() -> frames.stream().anyMatch(f -> f.crisp() && painted(f)), "the page was shown before it was clicked");
         backend.setFocused(true);
         backend.pointerMove(60, 80 + 20, 0, 0);
         backend.pointerButton(60, 100, 0, true, 0);
@@ -248,7 +264,7 @@ abstract class BackendContractTest {
         loadPage();
         // input sent before the page has been drawn lands on nothing and is not sent again, so wait for the
         // picture, and send each kind of input again until the page shows it arrived
-        until(() -> frames.stream().anyMatch(WebViewBackend.Frame::crisp), "the page was shown before it was used");
+        until(() -> frames.stream().anyMatch(f -> f.crisp() && painted(f)), "the page was shown before it was used");
         backend.setFocused(true);
         until(() -> {
             backend.pointerMove(500, 300, 0, 0); // off the box and back on, so the page sees the pointer arrive
@@ -286,7 +302,7 @@ abstract class BackendContractTest {
         loadPage();
         // a click on a page that has not been drawn yet lands on nothing, and text typed before the field has
         // focus is thrown away, so wait for the picture, then click until the page says the field has focus
-        until(() -> frames.stream().anyMatch(WebViewBackend.Frame::crisp), "the page was shown before it was clicked");
+        until(() -> frames.stream().anyMatch(f -> f.crisp() && painted(f)), "the page was shown before it was clicked");
         backend.setFocused(true);
         until(() -> {
             backend.pointerButton(100, 35, 0, true, 0);
@@ -368,10 +384,11 @@ abstract class BackendContractTest {
     @Test
     void picturesFollowAResize() throws Exception {
         loadPage();
+        until(() -> frames.stream().anyMatch(WebViewBackend.Frame::crisp), "a picture at the first size");
+        int displayScale = frames.stream().filter(WebViewBackend.Frame::crisp).findFirst().orElseThrow().width() / 640; // 2 on a Retina display
         backend.resize(320, 200);
-        until(() -> frames.stream().anyMatch(f -> f.crisp() && f.width() > 0 && f.width() % 320 == 0 && f.width() < 640), "a picture at the new size");
-        WebViewBackend.Frame f = frames.stream().filter(x -> x.crisp() && x.width() > 0 && x.width() % 320 == 0 && x.width() < 640)
-                .findFirst().orElseThrow();
+        until(() -> frames.stream().anyMatch(f -> f.crisp() && f.width() == 320 * displayScale), "a picture at the new size");
+        WebViewBackend.Frame f = frames.stream().filter(x -> x.crisp() && x.width() == 320 * displayScale).findFirst().orElseThrow();
         BufferedImage img = image(f);
         int scale = img.getWidth() / 320;
         assertEquals(320 * scale, img.getWidth());

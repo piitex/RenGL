@@ -383,7 +383,11 @@ public final class WKWebViewBackend extends WebKitBackend {
                         (long) type, ObjC.point(a, x, height - y), flags, uptime(), (long) windowNumber, MemorySegment.NULL,
                         0L, (long) clickCount, down ? 1f : 0f);
             }
-            if (!ObjC.isNull(event)) ObjC.run(webView, MacKeys.responderSelector(type), event);
+            // WebKit's mouseMoved: drops a move made up like this, so the page never sees the pointer arrive or hover.
+            // mouseDragged: takes the same way into the page without that check, and the event's own type still makes
+            // it a move with no button held.
+            String selector = type == MacKeys.MOUSE_MOVED ? "mouseDragged:" : MacKeys.responderSelector(type);
+            if (!ObjC.isNull(event)) ObjC.run(webView, selector, event);
         }
     }
 
