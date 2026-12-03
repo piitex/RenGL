@@ -71,8 +71,8 @@ This is the last long command. It looks at your `pom.xml` and sources, and write
   build. The values are guesses, so open it and check them. The same file works on every operating system.
 - **`package.cmd`** (Windows) or **`package.sh`** (macOS, Linux) is a one-line launcher for the script, with the path to
   the RenGL folder already filled in. That path belongs to this computer, so do not copy the launcher to another one.
-  Run `-Init` there instead. When the settings file already exists, `-Init` leaves it alone and writes only the missing
-  launcher, so a project made on Windows gets its `package.sh` the first time it is built on a Mac.
+  Run `-Init` there instead. On a project that already has its settings file, `-Init` [updates it](#updating-a-project),
+  so a project made on Windows gets its `package.sh` by running `-Init` once on the Mac.
 
 (`-ExecutionPolicy Bypass` is there because PowerShell refuses to run unsigned scripts by default. `package.cmd` has it
 built in.)
@@ -103,9 +103,15 @@ installer=false
 | `shellVerb` | none | An Explorer right-click entry, `target\|id\|label\|args`. Give the line once per entry |
 | `documentTypes` | none | A file, relative to the project, of macOS `Info.plist` document types |
 | `output` | `dist\app-images` | Where the results go. Keep it short |
+| `obfuscate` | `false` | `true` [renames the classes, methods and fields](#renaming-with-proguard) in your app's jar with ProGuard |
+| `obfuscateJars` | none | With `obfuscate`, other jars of yours to rename in, by file name, comma separated |
+| `obfuscateRules` | none | With `obfuscate`, ProGuard rules files of yours, comma separated, e.g. `proguard.pro` |
+| `proguard` | downloaded | With `obfuscate`, a `proguard.jar` or ProGuard folder to use instead |
+| `encryptStrings` | `false` | `true` [encrypts the string literals](#encrypting-strings) of your app's jar |
+| `encryptJars` | none | With `encryptStrings`, other jars of yours to encrypt, by file name, comma separated, e.g. `mylib-1.0.0.jar` |
 | `mainJar` | the jar Maven builds | Only for a project that builds more than one jar |
 
-Paths in the file (`icon`, `content`, `output`) are relative to the project. A line starting with `#` is a comment, and
+Paths in the file (`icon`, `content`, `output`, `obfuscateRules`) are relative to the project. A line starting with `#` is a comment, and
 a setting with nothing after the `=` is ignored. A misspelled setting is an error, not silently skipped. On macOS and
 Linux a `\` in a path setting is read as `/`, so a file written on Windows still works there.
 
@@ -158,6 +164,39 @@ CCA, RenGL Editor, Phorg and SketchGL have their own `packaging\app-images.ps1` 
 there it is just `powershell -ExecutionPolicy Bypass -File packaging\app-images.ps1`, with the same `-Platform` and
 `-Installer`. Your project does not have one, and does not need one. To run the packager without the scripts, see
 [Running it](#running-it).
+
+### Updating a project
+
+A project set up with an earlier RenGL keeps its settings. After updating the engine and repeating step 1, run `-Update`
+in the project's folder:
+
+```powershell
+.\package.cmd -Update
+```
+
+If the new RenGL is in another folder, run that folder's script, as for `-Init`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File C:\Path\To\RenGL\rengl-packager\package-app.ps1 -Update
+```
+
+On macOS and Linux:
+
+```bash
+sh /path/to/RenGL/rengl-packager/package-app.sh -Update
+```
+
+It does three things, and running `-Init` again does the same:
+
+- **Settings.** Your lines in `rengl-package.properties` stay as they are. Optional settings the file does not mention
+  are added at the end, commented out, so what gets built does not change. The one setting that no longer exists,
+  `installerUi`, is commented out, and `installerUi=false` with `installer=true` becomes `installer=plain`.
+- **Launcher.** `package.cmd` or `package.sh` is pointed at the RenGL folder you ran. Only that path changes, so lines
+  and parameters you added stay. A path written with variables, and a launcher that starts something else, are left
+  alone. A missing launcher is written.
+- **Check.** If a setting in the file is still not understood, it says which line.
+
+It does not touch your `pom.xml`: set the version of your RenGL dependency there yourself.
 
 ## The RenGL packager
 
@@ -246,6 +285,113 @@ no `--platform` it builds this computer's. Keep `--output` short: Windows paths 
 | `--installer-ui <dir>` | Like `--installer`, and the Windows setup shows a RenGL window instead of the plain Windows one. `<dir>` is `rengl-packager/target/ui-input`. See [A RenGL window for the setup](#a-rengl-window-for-the-setup) |
 | `--no-archive` | Leave the folders only; write no archives or installers |
 | `--jdk platform=path` | Use this JDK for a platform instead of downloading Corretto's modules |
+| `--obfuscate` | [Rename the classes, methods and fields](#renaming-with-proguard) of the main jar with ProGuard |
+| `--obfuscate-jar <file>`, `--obfuscate-rules <file>`, `--proguard <path>` | With `--obfuscate`: another jar to rename in, a rules file, a ProGuard of your own; see [there](#renaming-with-proguard) |
+| `--encrypt-strings` | [Encrypt the string literals](#encrypting-strings) of the main jar |
+| `--encrypt-jar <file>` | With `--encrypt-strings`, another jar of yours in the input folder to encrypt; repeat for several |
+
+### Renaming with ProGuard
+
+`obfuscate=true` (`-Obfuscate` for `package-app.ps1`, `--obfuscate` for the packager) renames the classes, methods and
+fields in your app's jar, so `LicenseChecker.checkExpiry()` ships as something like `a.a()` and decompiled code is hard
+to follow. It does not hide how the code works from someone patient. With [string encryption](#encrypting-strings) on
+too, renaming runs first.
+
+The work is done by [ProGuard](https://github.com/Guardsquare/proguard), which is not part of RenGL. It is licensed
+under the GPL-2.0: the packager downloads release 7.10.0 (33 MB) the first time, checks its SHA-256, keeps it in
+`~/.rengl/proguard` and runs it as a program of its own. Without internet access, unpack ProGuard yourself and set
+`proguard=` (`--proguard`) to its folder.
+
+Only renaming is done: nothing is removed or optimized. The copies that ship are changed; your build's own jars are not.
+RenGL and third-party jars are left as they are. A signed jar is refused.
+
+**Test the packaged app.** Code that looks something up by its name works in your IDE and fails once the name is gone,
+often only when that feature runs. These names are kept without you asking:
+
+| Kept | Why |
+|---|---|
+| Your main class and its `main` | The launcher starts it by name |
+| Classes that extend RenGL's `Component` | Scene files name them |
+| `@Property` fields | Scene files save them by name |
+| What `META-INF/services` names | `ServiceLoader` |
+| Native methods, `values()` and `valueOf()` of enums, the serialization members of `Serializable` classes | The JDK finds them by name |
+| Packages that hold resource files, and the packages above them | `getResource` with a relative path |
+| Line numbers | So a stack trace can be read back |
+
+`Class.forName("com.example.Plugin")` with the name written out is followed: the string is changed with the class.
+
+Anything else your code, a library or a data file looks up by name needs a rule. Put the rules in a file in your project
+and set `obfuscateRules=proguard.pro` (`--obfuscate-rules`). They are ordinary
+[ProGuard rules](https://www.guardsquare.com/manual/configuration/usage):
+
+```
+# Methods that rengl-ui-file layouts name as handlers
+-keepclassmembernames class com.example.MenuController { <methods>; }
+
+# Classes passed to FormIDRegistry, whose IDs are made from the class's name
+-keepnames class com.example.items.**
+
+# Classes saved or read by a library that uses reflection, such as a JSON mapper
+-keep class com.example.save.** { *; }
+
+# Methods found with MethodHandles, such as callbacks from native code
+-keepclassmembernames class com.example.NativeCallbacks { <methods>; }
+```
+
+If ProGuard stops with warnings about classes it cannot find, and your app never uses them (an optional dependency of a
+library of yours), add `-dontwarn` lines to the same file.
+
+**The mapping file.** Each build writes `dist\app-images\mapping\<name>-<version>.txt`, which says what every new name
+stood for. **Keep it for every release you ship, and do not ship it.** A build of the same version writes over it. With it,
+ProGuard's `retrace` reads a stack trace from a user:
+
+```powershell
+java -jar $env:USERPROFILE\.rengl\proguard\7.10.0\lib\retrace.jar MyApp-1.0.0.txt trace.txt
+```
+
+New names can differ from one release to the next. If something saved by one release names a class or field and the next
+has to read it, keep that name with a rule, or put `-applymapping previous.txt` (a copy of the last release's mapping,
+beside the rules file) in your rules.
+
+| Option | What it does |
+|---|---|
+| `obfuscateJars` / `--obfuscate-jar` | Other jars of yours to rename in too, by file name, e.g. `mylib-1.0.0.jar` |
+| `obfuscateRules` / `--obfuscate-rules` | Rules files of yours |
+| `proguard` / `--proguard` | A `proguard.jar` or ProGuard folder to use instead of the downloaded one |
+
+### Encrypting strings
+
+`encryptStrings=true` (`-EncryptStrings` for `package-app.ps1`, `--encrypt-strings` for the packager) rewrites your
+app's jar so that its text cannot be read out of the class files by searching them or opening them in a decompiler:
+server addresses, queries, messages. The copies that ship are changed; your build's own jars are not.
+
+**It is a deterrent, not secure storage.** The code that decrypts the strings ships with the app, so someone determined
+can run it, or read the strings from the memory of the running app. A server's address is also visible to anyone who
+watches the app's network traffic.
+
+- Keep a key that costs money or grants access if stolen (a paid API key, a database password, the key that signs your
+  licences) on your own server, never in the app.
+- To check licences, sign them with a private key that stays with you and have the app verify them with the public key
+  (`java.security.Signature`, `Ed25519`). Someone who reads the public key out of the app still cannot make a licence.
+
+Each literal becomes a Java dynamic constant that is decrypted the first time it is used, and kept. That covers literals
+in code, `static final String` constants and the fixed text of string concatenations. What stays readable:
+
+| Still readable | Why |
+|---|---|
+| Names of packages, classes, methods and fields, record components and enum constants | Only strings are encrypted. [Renaming](#renaming-with-proguard) is a setting of its own |
+| Annotation values | Java requires them to be constants |
+| Resource files, `--content` folders and the manifest | Only class files are rewritten |
+| Strings in class files older than Java 11 | They have no dynamic constants. The packager warns and names one such class |
+| Jars you did not name | Only the main jar and the ones in `encryptJars` / `--encrypt-jar` are rewritten |
+
+Name only your own jars. A signed jar is refused, because rewriting it would break its signature. If your app is built
+from several modules, list the others, since a constant of one is copied into the classes of the modules that use it and
+stays in the jar that declares it until that jar is encrypted too.
+
+The cost is a bigger jar (random text does not compress) and a little time the first time each string is used: in a
+test with 5,000 strings, all used at once, the jar grew by about 90 bytes a string and the first use took about 50 ms
+longer on a desktop CPU.
 
 ### Installers
 
@@ -430,10 +576,13 @@ lists no dependencies beyond rpm itself, like the `.deb`.
 | `There is no pom.xml in ...` | `package-app.ps1` was started in the wrong folder. Go to your project's folder first, or pass `-Project C:\Path\To\MyApp` |
 | `The app has no name` or `The app has no main class` | `name` or `mainClass` is empty in `rengl-package.properties`, or the file is missing. Run `package-app.ps1 -Init` once, or fill them in |
 | `'platfrom' is not a setting` (or another word) | A setting in `rengl-package.properties` is misspelled. The message lists the settings that exist |
-| `rengl-package.properties and package.cmd already exist` | `-Init` never overwrites. Edit the file, or delete it and run `-Init` again |
+| `rengl-package.properties and package.cmd already exist` | An earlier RenGL's `-Init` stops here. Run the new RenGL folder's script with `-Update`, as in [Updating a project](#updating-a-project) |
+| `ProGuard failed` | Read ProGuard's warnings above it. For classes your app never uses, add `-dontwarn` lines to a [rules file](#renaming-with-proguard) |
+| The app works unpackaged but a feature fails with `obfuscate=true` | Something is looked up by a name that was changed. Keep it with a [rule](#renaming-with-proguard); `retrace` shows where it failed |
+| `installerUi is gone` | Run [`-Update`](#updating-a-project), or delete the line |
 | `package.cmd` is not recognized | In PowerShell a file in the current folder needs `.\`: run `.\package.cmd`. Also check you are in the project's folder |
 | `package.sh: Permission denied` | The file lost its executable bit (copied from Windows, or a zip). Run `sh package.sh`, or `chmod +x package.sh` once |
-| `package.cmd` cannot find `package-app.ps1` (or `package.sh` cannot find `package-app.sh`) | The RenGL folder has moved since `-Init` wrote it. Delete the launcher and run `-Init` again |
+| `package.cmd` cannot find `package-app.ps1` (or `package.sh` cannot find `package-app.sh`) | The RenGL folder has moved since `-Init` wrote it. Run the script in its new place with [`-Update`](#updating-a-project) |
 | `mvn` is not recognized | The RenGL folder ships the Maven wrapper instead: use `.\mvnw.cmd` (`./mvnw` on macOS and Linux) |
 | `Maven was not found` | The jar was started on its own, with no RenGL folder known. Start it through `package-app.ps1` or `package-app.sh`, set `RENGL_HOME` to the RenGL folder, or put Maven on the `PATH` |
 | `Unable to access jarfile rengl-packager.jar` | There is no jar by that name. Use the full path of the installed one, as in [Running it](#running-it) |
@@ -481,6 +630,17 @@ arm64 image was run on a Mac and works. Not checked:
   message names the tag.
 - **The Linux images and the macOS x64 image were not launched.** If one fails, the first thing to read is the launcher
   script: `bin/MyApp` (Linux) or `Contents/MacOS/MyApp` (macOS).
+- **String encryption** was tested with a small app run before and after, with the tests of `rengl-core`,
+  `rengl-ui-file` and `rengl-entity` run against encrypted classes, and with Windows images of the widgets and 3D demos
+  built with every engine jar encrypted, which showed their windows. Not tried: Linux or macOS images, the Vulkan
+  renderer, and an app that is a named Java module.
+- **Renaming with ProGuard** was tested on Windows, together with string encryption: a small app that loads a scene
+  file with its own component, and the entity, widgets and 3D demos with the examples' jar renamed, which showed their
+  windows. Nothing in them was clicked. A rules file, `-applymapping` and `retrace` were each tried once. Not tried: Linux
+  or macOS images, a `rengl-ui-file` layout with handlers, `obfuscateJars`, and the setup made from a renamed app.
+- **Updating a project** was tested on Windows by setting a small project up with the 0.1.0 script, running `-Init` and
+  `-Update` of this version on it, and building it. The rewriting of `package.sh` is covered by tests, not by a run on
+  macOS or Linux.
 - **Nothing is signed.** The Windows setup and `MyApp.exe` trigger SmartScreen when downloaded, even with their
   version resource. Sign with `signtool`. macOS signing is [below](#signing-and-notarizing-on-macos),
   done to `MyApp.app` with `codesign --deep` rather than `--mac-sign` of `jpackage`.

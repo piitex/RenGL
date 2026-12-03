@@ -7,6 +7,8 @@
 # writes rengl-package.properties (the app's name, main class, platforms, icons) with its best guesses, and package.sh,
 # a one-line launcher for this script. Check the properties file, then build with:
 #     ./package.sh
+# After moving to a newer RenGL, bring those two files up to date, keeping your settings:
+#     sh /path/to/RenGL/rengl-packager/package-app.sh -Update
 # A setting on the command line wins over the file: ./package.sh -Platform linux-x64   or   ./package.sh --installer true
 # All the settings: sh package-app.sh --help
 #

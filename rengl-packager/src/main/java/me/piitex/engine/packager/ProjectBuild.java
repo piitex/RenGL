@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
@@ -46,21 +47,52 @@ final class ProjectBuild {
     /** The settings, spelled as in the settings file. On the command line they are -Name, --name or --main-class alike. */
     private static final List<String> SETTINGS = List.of("name", "mainClass", "mainJar", "platform", "installer", "noArchive",
             "icon", "version", "vendor", "description", "identifier", "addModules", "content", "fileAssociation", "shellVerb",
-            "documentTypes", "output");
+            "documentTypes", "output", "obfuscate", "obfuscateJars", "obfuscateRules", "proguard", "encryptStrings", "encryptJars");
     /** Settings given once per value, on several lines or several times (their values hold commas and bars, so are not split). */
     private static final Set<String> REPEATING = Set.of("fileAssociation", "shellVerb");
     /** Settings that are comma separated lists. */
-    private static final Set<String> LISTS = Set.of("icon", "content");
+    private static final Set<String> LISTS = Set.of("icon", "content", "obfuscateJars", "obfuscateRules", "encryptJars");
     /** Settings that are paths in the project. */
-    private static final Set<String> PATHS = Set.of("mainJar", "icon", "content", "documentTypes", "output");
+    private static final Set<String> PATHS = Set.of("mainJar", "icon", "content", "documentTypes", "output", "obfuscateRules", "proguard");
+    /** Settings that are true or false, and mean true when named on the command line alone. */
+    private static final Set<String> SWITCHES = Set.of("noArchive", "obfuscate", "encryptStrings");
 
     private static final Pattern ENGINE_JAR = Pattern.compile("^(RenGL|rengl-core)-(\\d+(\\.\\d+)+.*?)(-natives-.+)?\\.jar$", Pattern.CASE_INSENSITIVE);
     private static final Pattern NOT_MAIN_JAR = Pattern.compile("-(sources|javadoc|tests)\\.jar$|^original-", Pattern.CASE_INSENSITIVE);
+
+    /** The settings a new file offers commented out, each with the lines that explain it. -Update adds those a file lacks. */
+    private static final List<List<String>> OFFERED = List.of(
+            List.of("# The Windows, Linux and macOS icons. The macOS one is made from a square 1024 px png.",
+                    "# icon=MyApp.ico,MyApp.png,icns=MyApp-1024.png"),
+            List.of("# vendor=Your Name"),
+            List.of("# description=One line about the app"),
+            List.of("# A folder of files to ship beside the jars (assets, default data).",
+                    "# content=assets"),
+            List.of("# Java modules the app loads by reflection, which the packager cannot see.",
+                    "# addModules=java.logging,java.prefs"),
+            List.of("# Rename the classes, methods and fields in your jar with ProGuard (downloaded the first time), so",
+                    "# decompiled code is hard to follow. Test the packaged app: see obfuscateRules.",
+                    "# obfuscate=true"),
+            List.of("# A ProGuard rules file you write yourself, such as -keep lines for names your code looks up. Leave this",
+                    "# off unless you have written that file: the build stops if it is not there.",
+                    "# obfuscateRules=proguard.pro"),
+            List.of("# Encrypt the string literals in your jar, so they cannot be read out of its class files.",
+                    "# encryptStrings=true"));
+    private static final Pattern SETTING_LINE = Pattern.compile("^\\uFEFF?\\s*([A-Za-z]+)\\s*=\\s*(.*?)\\s*$");
+    /** A line that sets a setting, or offers it commented out. */
+    private static final Pattern MENTION = Pattern.compile("^\\uFEFF?[\\s#]*([A-Za-z]+)\\s*=");
+
+    // How a launcher starts the packager; group 1 is what -Update replaces. Comment lines are passed over.
+    private static final Pattern CMD_SCRIPT = Pattern.compile("(?im)^(?!\\s*@?(?:rem\\b|::)).*?-File\\s+(\"[^\"\r\n]*package-app\\.ps1\")");
+    private static final Pattern CMD_JAR = Pattern.compile("(?im)^\\s*@?(java\\s+-jar\\s+(\"[^\"\r\n]*rengl-packager[^\"\r\n]*\\.jar\")\\s+project)\\b");
+    private static final Pattern SH_SCRIPT = Pattern.compile("(?m)^(?!\\s*#).*?\\bsh\\s+('(?:'\\\\''|[^'\r\n])*package-app\\.sh'|\"[^\"\r\n]*package-app\\.sh\")");
+    private static final Pattern SH_JAR = Pattern.compile("(?m)^\\s*(?:exec\\s+)?(java\\s+-jar\\s+('(?:'\\\\''|[^'\r\n])*rengl-packager(?:'\\\\''|[^'\r\n])*\\.jar'|\"[^\"\r\n]*rengl-packager[^\"\r\n]*\\.jar\")\\s+project)\\b");
 
     private static final String HELP = """
             RenGL packager, project mode: builds a Maven project and packages it, in one step.
 
               java -jar rengl-packager.jar project -Init       write rengl-package.properties and a launcher, then stop
+              java -jar rengl-packager.jar project -Update     bring those two up to this version of the packager
               java -jar rengl-packager.jar project             build with the settings in rengl-package.properties
 
             package-app.ps1 and package-app.sh in the RenGL folder's rengl-packager do the same and find the jar for you.
@@ -83,6 +115,12 @@ final class ProjectBuild {
               -ShellVerb <v>          target|id|label|args, an Explorer right-click entry of the Windows setup; repeat
               -DocumentTypes <file>   macOS Info.plist document types, relative to the project
               -Output <dir>           Where to write, relative to the project. Default: dist/app-images
+              -Obfuscate              Rename the classes, methods and fields of the app's jar with ProGuard
+              -ObfuscateJars <files>  With -Obfuscate: other jars of yours to rename in, by file name; comma separated
+              -ObfuscateRules <files> With -Obfuscate: ProGuard rules files of yours, relative to the project; comma separated
+              -ProGuard <path>        A proguard.jar or ProGuard folder to use instead of downloading one
+              -EncryptStrings         Encrypt the string literals of the app's jar. A deterrent, not secure storage
+              -EncryptJars <files>    With -EncryptStrings: other jars of yours to encrypt, by file name; comma separated
               -RenglHome <dir>        The RenGL folder, for its Maven wrapper and the setup's RenGL window. The scripts
                                       pass it; otherwise RENGL_HOME, or the folder this jar was built in
             """.formatted(Platform.all());
@@ -93,6 +131,7 @@ final class ProjectBuild {
     static void run(String[] args) throws Exception {
         Map<String, List<String>> given = new LinkedHashMap<>();
         boolean init = false;
+        boolean update = false;
         String projectArg = null;
         String homeArg = null;
         for (int i = 0; i < args.length; i++) {
@@ -115,8 +154,12 @@ final class ProjectBuild {
                     init = true;
                     continue;
                 }
-                case "noArchive" -> {
-                    if (value != null && !value.matches("(?i)true|false")) throw new IllegalArgumentException("-NoArchive is true or false, not '" + value + "'");
+                case "update" -> {
+                    update = true;
+                    continue;
+                }
+                case "noArchive", "obfuscate", "encryptStrings" -> {
+                    if (value != null && !value.matches("(?i)true|false")) throw new IllegalArgumentException(arg + " is true or false, not '" + value + "'");
                     given.put(setting, List.of(value == null ? "true" : value.toLowerCase(Locale.ROOT)));
                     continue;
                 }
@@ -144,10 +187,14 @@ final class ProjectBuild {
         }
         Path home = renglHome(homeArg);
 
-        if (init) {
-            init(project, home);
+        if (init || update) {
+            // -Init on a project that has its settings updates it: they are the user's, and are not written over.
+            if (Files.isRegularFile(project.resolve(CONFIG_NAME))) update(project, home);
+            else if (init) init(project, home);
+            else throw new IllegalStateException("There is no " + CONFIG_NAME + " in " + project + " to update. Run -Init to write one.");
             return;
         }
+        if (Files.isRegularFile(project.resolve(CONFIG_NAME))) System.out.println("==> Settings from " + CONFIG_NAME);
         build(project, home, settings(project, given));
     }
 
@@ -158,9 +205,9 @@ final class ProjectBuild {
             if (setting.toLowerCase(Locale.ROOT).equals(plain)) return setting;
         }
         return switch (plain) {
-            case "project", "init", "help", "?", "h" -> plain;
+            case "project", "init", "update", "help", "?", "h" -> plain;
             case "renglhome" -> "renglHome";
-            default -> throw new IllegalArgumentException("'" + key + "' is not a setting. The settings are: " + String.join(", ", SETTINGS) + "; and project, init, help");
+            default -> throw new IllegalArgumentException("'" + key + "' is not a setting. The settings are: " + String.join(", ", SETTINGS) + "; and project, init, update, help");
         };
     }
 
@@ -169,7 +216,6 @@ final class ProjectBuild {
         Map<String, List<String>> settings = new LinkedHashMap<>();
         Path config = project.resolve(CONFIG_NAME);
         if (Files.isRegularFile(config)) {
-            System.out.println("==> Settings from " + CONFIG_NAME);
             int number = 0;
             for (String line : Files.readAllLines(config, StandardCharsets.UTF_8)) {
                 number++;
@@ -182,13 +228,13 @@ final class ProjectBuild {
                 String key = text.substring(0, eq).strip();
                 String value = text.substring(eq + 1).strip();
                 if (key.equalsIgnoreCase("installerUi")) {
-                    throw new IllegalStateException(where + "installerUi is gone. installer=true now gives the setup with the RenGL window; installer=plain gives the small plain Windows window. Delete this line.");
+                    throw new IllegalStateException(where + "installerUi is gone. installer=true now gives the setup with the RenGL window; installer=plain gives the small plain Windows window. Delete this line, or run -Update.");
                 }
                 String setting = SETTINGS.stream().filter(s -> s.equalsIgnoreCase(key)).findFirst()
                         .orElseThrow(() -> new IllegalStateException(where + "'" + key + "' is not a setting. The settings are: " + String.join(", ", SETTINGS) + "."));
                 if (value.isEmpty()) continue;
                 if (setting.equals("installer") && !value.matches("true|false|plain")) throw new IllegalStateException(where + "installer must be true, false or plain, not '" + value + "'.");
-                if (setting.equals("noArchive") && !value.matches("true|false")) throw new IllegalStateException(where + "noArchive must be true or false, not '" + value + "'.");
+                if (SWITCHES.contains(setting) && !value.matches("true|false")) throw new IllegalStateException(where + setting + " must be true or false, not '" + value + "'.");
                 if (REPEATING.contains(setting)) settings.computeIfAbsent(setting, k -> new ArrayList<>()).add(value);
                 else if (LISTS.contains(setting)) settings.put(setting, split(value));
                 else settings.put(setting, List.of(value));
@@ -276,6 +322,17 @@ final class ProjectBuild {
             args.add("--installer");
         }
         if (single(settings, "noArchive", "false").equals("true")) args.add("--no-archive");
+        if (single(settings, "obfuscate", "false").equals("true")) {
+            args.add("--obfuscate");
+            for (String other : settings.getOrDefault("obfuscateJars", List.of())) args.addAll(List.of("--obfuscate-jar", other));
+            for (String rules : settings.getOrDefault("obfuscateRules", List.of())) args.addAll(List.of("--obfuscate-rules", project.resolve(rules).toString()));
+            String proguard = single(settings, "proguard", "");
+            if (!proguard.isEmpty()) args.addAll(List.of("--proguard", project.resolve(proguard).toString()));
+        }
+        if (single(settings, "encryptStrings", "false").equals("true")) {
+            args.add("--encrypt-strings");
+            for (String other : settings.getOrDefault("encryptJars", List.of())) args.addAll(List.of("--encrypt-jar", other));
+        }
 
         System.out.println("==> RenGL packager (" + String.join(", ", platforms.stream().map(Platform::id).toList()) + ")");
         Packager.run(args.toArray(String[]::new));
@@ -369,100 +426,224 @@ final class ProjectBuild {
 
     private static void init(Path project, Path home) throws IOException {
         Path config = project.resolve(CONFIG_NAME);
-        Path launcher = project.resolve(WINDOWS ? "package.cmd" : "package.sh");
         String run = WINDOWS ? "package.cmd" : "./package.sh";
-        boolean writeConfig = !Files.exists(config);
-        if (!writeConfig && Files.exists(launcher)) {
-            throw new IllegalStateException(CONFIG_NAME + " and " + launcher.getFileName() + " already exist in " + project + ". Edit the settings, or delete " + CONFIG_NAME + " to start over.");
-        }
         String nl = System.lineSeparator();
 
-        String guessMain = "";
-        if (writeConfig) {
-            String pom = Files.readString(project.resolve("pom.xml"));
-            // The parent's id and version are not the project's own.
-            String own = pom.replaceAll("(?s)<parent>.*?</parent>", "");
-            String guessName = group(own, "<artifactId>\\s*([^<\\s]+)\\s*</artifactId>");
-            if (guessName.isEmpty()) guessName = project.getFileName().toString();
-            String guessVersion = group(own, "(?s)</artifactId>\\s*<version>\\s*(\\d+(?:\\.\\d+)*)");
-            if (guessVersion.isEmpty()) guessVersion = "1.0.0";
+        String pom = Files.readString(project.resolve("pom.xml"));
+        // The parent's id and version are not the project's own.
+        String own = pom.replaceAll("(?s)<parent>.*?</parent>", "");
+        String guessName = group(own, "<artifactId>\\s*([^<\\s]+)\\s*</artifactId>");
+        if (guessName.isEmpty()) guessName = project.getFileName().toString();
+        String guessVersion = group(own, "(?s)</artifactId>\\s*<version>\\s*(\\d+(?:\\.\\d+)*)");
+        if (guessVersion.isEmpty()) guessVersion = "1.0.0";
 
-            Set<String> mains = new LinkedHashSet<>();
-            String pomMain = group(pom, "<mainClass>\\s*([^<\\s]+)\\s*</mainClass>");
-            if (!pomMain.isEmpty() && !pomMain.contains("${")) mains.add(pomMain);
-            Path src = project.resolve("src").resolve("main").resolve("java");
-            if (Files.isDirectory(src)) {
-                Pattern main = Pattern.compile("static\\s+void\\s+main\\s*\\(");
-                try (Stream<Path> files = Files.walk(src)) {
-                    for (Path file : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
-                        if (main.matcher(Files.readString(file)).find()) {
-                            String relative = src.relativize(file).toString().replaceFirst("\\.java$", "");
-                            mains.add(relative.replace('\\', '.').replace('/', '.'));
-                        }
+        Set<String> mains = new LinkedHashSet<>();
+        String pomMain = group(pom, "<mainClass>\\s*([^<\\s]+)\\s*</mainClass>");
+        if (!pomMain.isEmpty() && !pomMain.contains("${")) mains.add(pomMain);
+        Path src = project.resolve("src").resolve("main").resolve("java");
+        if (Files.isDirectory(src)) {
+            Pattern main = Pattern.compile("static\\s+void\\s+main\\s*\\(");
+            try (Stream<Path> files = Files.walk(src)) {
+                for (Path file : files.filter(f -> f.toString().endsWith(".java")).sorted().toList()) {
+                    if (main.matcher(Files.readString(file)).find()) {
+                        String relative = src.relativize(file).toString().replaceFirst("\\.java$", "");
+                        mains.add(relative.replace('\\', '.').replace('/', '.'));
                     }
                 }
             }
-            guessMain = mains.isEmpty() ? "" : mains.iterator().next();
-            Platform host = Platform.host();
-
-            List<String> lines = new ArrayList<>(List.of(
-                    "# RenGL packaging settings for this project. Build with " + run + ", in this folder.",
-                    "# Lines starting with # are comments, and a setting with nothing after the = is ignored.",
-                    "# A parameter on the command line wins over this file: " + run + " -Platform linux-x64",
-                    "",
-                    "# The app's name, which is also the name of its launcher (MyApp.exe).",
-                    "name=" + guessName,
-                    "",
-                    "# The class with the main method, package included."));
-            if (mains.size() > 1) lines.add("# Classes with a main method: " + String.join(", ", mains));
-            if (mains.isEmpty()) lines.add("# No main method was found in src/main/java; fill this in.");
-            lines.addAll(List.of(
-                    "mainClass=" + guessMain,
-                    "version=" + guessVersion,
-                    "",
-                    "# What to build: windows-x64, linux-x64, linux-arm64, macos-x64, macos-arm64, or all (comma separated).",
-                    "# Each platform other than this one downloads its Java modules the first time (about 85 MB each).",
-                    "platform=" + (host == null ? "windows-x64" : host.id()),
-                    "",
-                    "# false: a .zip and .tar.gz per platform.",
-                    "# true: a setup.exe for Windows (with a RenGL window) and a .deb and .rpm for Linux, instead.",
-                    "# plain: the same, with the small plain Windows window in the setup (about 50 MB smaller).",
-                    "installer=false",
-                    "",
-                    "# More settings, if you want them. Remove the # to use one.",
-                    "# The Windows, Linux and macOS icons. The macOS one is made from a square 1024 px png.",
-                    "# icon=MyApp.ico,MyApp.png,icns=MyApp-1024.png",
-                    "# vendor=Your Name",
-                    "# description=One line about the app",
-                    "# A folder of files to ship beside the jars (assets, default data).",
-                    "# content=assets",
-                    "# Java modules the app loads by reflection, which the packager cannot see.",
-                    "# addModules=java.logging,java.prefs"));
-            Files.writeString(config, String.join(nl, lines) + nl, StandardCharsets.UTF_8);
-            System.out.println("Wrote " + CONFIG_NAME + ":");
-            System.out.println("  name=" + guessName + "  mainClass=" + guessMain + "  version=" + guessVersion);
-        } else {
-            System.out.println(CONFIG_NAME + " already exists; left as it is.");
         }
+        String guessMain = mains.isEmpty() ? "" : mains.iterator().next();
+        Platform host = Platform.host();
 
-        if (Files.exists(launcher)) {
-            System.out.println(launcher.getFileName() + " already exists; left as it is.");
-        } else {
-            Files.writeString(launcher, launcher(home), StandardCharsets.UTF_8);
-            if (!WINDOWS) {
-                try {
-                    Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(launcher);
-                    permissions.addAll(Set.of(PosixFilePermission.OWNER_EXECUTE, PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_EXECUTE));
-                    Files.setPosixFilePermissions(launcher, permissions);
-                } catch (UnsupportedOperationException | IOException e) {
-                    System.out.println("Could not mark package.sh executable; run it with: sh package.sh");
-                }
-            }
-            System.out.println("Wrote " + launcher.getFileName());
-        }
-        if (writeConfig && guessMain.isEmpty()) System.out.println("Warning: no class with a main method was found. Set mainClass in " + CONFIG_NAME + ".");
+        List<String> lines = new ArrayList<>(List.of(
+                "# RenGL packaging settings for this project. Build with " + run + ", in this folder.",
+                "# Lines starting with # are comments, and a setting with nothing after the = is ignored.",
+                "# A parameter on the command line wins over this file: " + run + " -Platform linux-x64",
+                "",
+                "# The app's name, which is also the name of its launcher (MyApp.exe).",
+                "name=" + guessName,
+                "",
+                "# The class with the main method, package included."));
+        if (mains.size() > 1) lines.add("# Classes with a main method: " + String.join(", ", mains));
+        if (mains.isEmpty()) lines.add("# No main method was found in src/main/java; fill this in.");
+        lines.addAll(List.of(
+                "mainClass=" + guessMain,
+                "version=" + guessVersion,
+                "",
+                "# What to build: windows-x64, linux-x64, linux-arm64, macos-x64, macos-arm64, or all (comma separated).",
+                "# Each platform other than this one downloads its Java modules the first time (about 85 MB each).",
+                "platform=" + (host == null ? "windows-x64" : host.id()),
+                "",
+                "# false: a .zip and .tar.gz per platform.",
+                "# true: a setup.exe for Windows (with a RenGL window) and a .deb and .rpm for Linux, instead.",
+                "# plain: the same, with the small plain Windows window in the setup (about 50 MB smaller).",
+                "installer=false",
+                "",
+                "# More settings, if you want them. Remove the # to use one."));
+        OFFERED.forEach(lines::addAll);
+        Files.writeString(config, String.join(nl, lines) + nl, StandardCharsets.UTF_8);
+        System.out.println("Wrote " + CONFIG_NAME + ":");
+        System.out.println("  name=" + guessName + "  mainClass=" + guessMain + "  version=" + guessVersion);
+
+        updateLauncher(project, home);
+        if (guessMain.isEmpty()) System.out.println("Warning: no class with a main method was found. Set mainClass in " + CONFIG_NAME + ".");
         System.out.println();
         System.out.println("Check " + CONFIG_NAME + ", then build with: " + run);
+    }
+
+    /** Brings a project set up by an earlier version to this one: its settings stay, its launcher starts this packager. */
+    private static void update(Path project, Path home) throws IOException {
+        System.out.println("==> Updating " + project);
+        updateSettings(project.resolve(CONFIG_NAME));
+        updateLauncher(project, home);
+        String run = WINDOWS ? "package.cmd" : "./package.sh";
+        System.out.println();
+        try {
+            settings(project, Map.of());
+            System.out.println("Build with: " + run);
+        } catch (IllegalStateException e) {
+            System.out.println("Warning: " + e.getMessage());
+            System.out.println("Fix that, then build with: " + run);
+        }
+    }
+
+    private static void updateSettings(Path config) throws IOException {
+        String text = Files.readString(config, StandardCharsets.UTF_8);
+        List<String> changes = new ArrayList<>();
+        List<String> lines = upgrade(text.lines().toList(), changes);
+        if (changes.isEmpty()) {
+            System.out.println(CONFIG_NAME + " is up to date.");
+            return;
+        }
+        String nl = text.contains("\r\n") ? "\r\n" : "\n";
+        Files.writeString(config, String.join(nl, lines) + nl, StandardCharsets.UTF_8);
+        System.out.println("Updated " + CONFIG_NAME + ":");
+        changes.forEach(change -> System.out.println("  " + change));
+    }
+
+    /**
+     * An earlier version's settings file as this one reads it. The user's lines stay as they are, except for a setting
+     * that no longer exists; the settings the file does not mention are added at its end, commented out, so updating
+     * never changes what gets built.
+     */
+    static List<String> upgrade(List<String> lines, List<String> changes) {
+        List<String> result = new ArrayList<>(lines);
+        boolean plainWindow = false;
+        for (int i = 0; i < result.size(); i++) {
+            Matcher m = SETTING_LINE.matcher(result.get(i));
+            if (m.matches() && m.group(1).equalsIgnoreCase("installerUi")) {
+                plainWindow |= m.group(2).equalsIgnoreCase("false");
+                result.set(i, "# No longer a setting, installer covers it: " + result.get(i).strip());
+                changes.add("line " + (i + 1) + ": installerUi is gone, so it is commented out");
+            }
+        }
+        for (int i = 0; plainWindow && i < result.size(); i++) {
+            Matcher m = SETTING_LINE.matcher(result.get(i));
+            if (m.matches() && m.group(1).equalsIgnoreCase("installer") && m.group(2).equals("true")) {
+                result.set(i, "installer=plain");
+                changes.add("line " + (i + 1) + ": installer=true is now installer=plain, the plain window installerUi=false asked for");
+            }
+        }
+
+        Set<String> mentioned = new LinkedHashSet<>();
+        for (String line : result) {
+            String key = group(line, MENTION);
+            if (!key.isEmpty()) mentioned.add(key.toLowerCase(Locale.ROOT));
+        }
+        List<String> added = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (List<String> offer : OFFERED) {
+            String key = group(offer.getLast(), MENTION);
+            if (mentioned.contains(key.toLowerCase(Locale.ROOT))) continue;
+            added.addAll(offer);
+            names.add(key);
+        }
+        if (!added.isEmpty()) {
+            if (!result.isEmpty() && !result.getLast().isBlank()) result.add("");
+            result.add("# Settings added by -Update, if you want them. Remove the # to use one.");
+            result.addAll(added);
+            changes.add("added, commented out: " + String.join(", ", names));
+        }
+        return result;
+    }
+
+    /** Writes the project's launcher, or points the one it has at this packager. */
+    private static void updateLauncher(Path project, Path home) throws IOException {
+        Path launcher = project.resolve(WINDOWS ? "package.cmd" : "package.sh");
+        String name = launcher.getFileName().toString();
+        if (!Files.exists(launcher)) {
+            writeLauncher(launcher, home);
+            System.out.println("Wrote " + name);
+            return;
+        }
+        String text = Files.readString(launcher, StandardCharsets.UTF_8);
+        String updated = repoint(text, project, home, ownJar(), WINDOWS);
+        if (updated == null) {
+            System.out.println(name + " does not start the packager the way -Init writes it; left as it is.");
+        } else if (!updated.equals(text)) {
+            Files.writeString(launcher, updated, StandardCharsets.UTF_8);
+            System.out.println("Updated " + name + " to start the packager " + (home != null ? "in " + home : "jar " + ownJar()));
+        } else if (home == null) {
+            System.out.println(name + " is left as it is. To point it at a RenGL folder, run that folder's package-app script with -Update.");
+        } else {
+            System.out.println(name + " is up to date.");
+        }
+    }
+
+    /**
+     * A launcher with the path it starts the packager by changed to the RenGL folder's script, or with no folder known to
+     * this jar. Everything else in it stays, such as lines or parameters the user added, and so does a path that is
+     * already right or is written with variables. Null when no line starts the packager as -Init writes it.
+     */
+    static String repoint(String launcher, Path project, Path home, Path jar, boolean windows) {
+        Path script = home == null ? null : home.resolve("rengl-packager").resolve(windows ? "package-app.ps1" : "package-app.sh");
+        if (script != null && !Files.isRegularFile(script)) script = null;
+
+        Matcher m = (windows ? CMD_SCRIPT : SH_SCRIPT).matcher(launcher);
+        if (m.find()) {
+            if (script == null || startsAlready(m.group(1), project, script, windows)) return launcher;
+            return replace(launcher, m, 1, quoted(script, windows));
+        }
+        m = (windows ? CMD_JAR : SH_JAR).matcher(launcher);
+        if (!m.find()) return null;
+        if (jar != null && startsAlready(m.group(2), project, jar, windows)) return launcher;
+        if (script != null) {
+            String start = windows ? "powershell -NoProfile -ExecutionPolicy Bypass -File " : "sh ";
+            return replace(launcher, m, 1, start + quoted(script, windows));
+        }
+        return jar == null ? launcher : replace(launcher, m, 2, quoted(jar, windows));
+    }
+
+    private static boolean startsAlready(String written, Path project, Path wanted, boolean windows) {
+        String path = written.substring(1, written.length() - 1);
+        // A path written with variables (%~dp0, $HOME) is the user's own, and holds on other computers too.
+        if (windows ? path.contains("%") : written.startsWith("\"") && path.contains("$")) return true;
+        if (!windows && written.startsWith("'")) path = path.replace("'\\''", "'");
+        try {
+            return Files.isSameFile(project.resolve(path), wanted);
+        } catch (IOException | InvalidPathException e) {
+            return false;
+        }
+    }
+
+    private static String quoted(Path path, boolean windows) {
+        return windows ? "\"" + path + "\"" : shellQuote(path.toString());
+    }
+
+    private static String replace(String text, Matcher m, int group, String with) {
+        return text.substring(0, m.start(group)) + with + text.substring(m.end(group));
+    }
+
+    private static void writeLauncher(Path launcher, Path home) throws IOException {
+        Files.writeString(launcher, launcher(home), StandardCharsets.UTF_8);
+        if (WINDOWS) return;
+        try {
+            Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(launcher);
+            permissions.addAll(Set.of(PosixFilePermission.OWNER_EXECUTE, PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_EXECUTE));
+            Files.setPosixFilePermissions(launcher, permissions);
+        } catch (UnsupportedOperationException | IOException e) {
+            System.out.println("Could not mark package.sh executable; run it with: sh package.sh");
+        }
     }
 
     /**
@@ -497,7 +678,11 @@ final class ProjectBuild {
     }
 
     private static String group(String text, String regex) {
-        Matcher m = Pattern.compile(regex).matcher(text);
+        return group(text, Pattern.compile(regex));
+    }
+
+    private static String group(String text, Pattern pattern) {
+        Matcher m = pattern.matcher(text);
         return m.find() ? m.group(1) : "";
     }
 

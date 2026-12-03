@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `rengl-packager`: `obfuscate=true` (`--obfuscate`) renames the classes, methods and fields in your app's jar with ProGuard, which is downloaded the first time (GPL-2.0, not part of RenGL). The names the JDK and RenGL look up are kept, and `obfuscateRules` adds your own. See [Renaming with ProGuard](docs/reference/packaging.md#renaming-with-proguard).
+- `rengl-packager`: `-Update` (`--update`) brings a project set up by an earlier version up to date: your settings stay, new ones are listed commented out, and `package.cmd` or `package.sh` is pointed at this RenGL folder. Running `-Init` again does the same instead of stopping with an error. See [Updating a project](docs/reference/packaging.md#updating-a-project).
+- `rengl-packager`: `encryptStrings=true` (`--encrypt-strings`) encrypts the string literals of your app's jar, so they cannot be read out of its class files. It is a deterrent, not secure storage. See [Encrypting strings](docs/reference/packaging.md#encrypting-strings).
 - `MarkdownFormatPreset` reads tables written with pipes, and `FormattedTextOverlay` draws them as a grid: a bold header, columns aligned by the colons in the line of dashes, inline marks and links in the cells, and text that wraps when the table is wider than the page. `FormattedBlock` has a new `table` component (`TextTable`). See [Tables](docs/overlays/formatted-text-overlay.md#tables).
 - `FormattedTextOverlay.setLinkHandler(null)` now keeps links turned off after `setSource` or `setPreset`, which used to let them open in the browser again.
 - `MarkdownFormatPreset` reads checklists (`- [ ]` and `- [x]`), and `FormattedTextOverlay` gives each a check box that works: a click or Space ticks it, writes it into `getSource()` and runs `onTaskToggle`; `setTasksEditable(false)` makes them read-only. `FormattedBlock` has a new `task` component (`TaskBox`). See [Checklists](docs/overlays/formatted-text-overlay.md#checklists).

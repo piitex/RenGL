@@ -35,7 +35,11 @@
 
 .PARAMETER Init
     Write rengl-package.properties and package.cmd in the project, with settings guessed from its pom.xml and sources, and
-    stop. Neither file is overwritten.
+    stop. On a project that already has its settings it does what -Update does.
+
+.PARAMETER Update
+    Bring a project set up by an earlier version up to this one, and stop: your settings stay, settings the file does not
+    mention are added commented out, and package.cmd is pointed at this RenGL folder.
 
 .PARAMETER Name
     The app's name, also its launcher's file name. File setting: name.
@@ -97,12 +101,35 @@
     A file of Info.plist entries (the <array> of document types) that replaces the types made from FileAssociation on
     macOS, relative to the project. File setting: documentTypes.
 
+.PARAMETER Obfuscate
+    Rename the classes, methods and fields of the app's jar with ProGuard (GPL-2.0, downloaded the first time), so
+    decompiled code is hard to follow. The mapping of the names is written to the output's mapping folder: keep it to
+    read stack traces, and do not ship it. File setting: obfuscate=true.
+
+.PARAMETER ObfuscateJars
+    With Obfuscate: other jars of yours to rename in, by file name. Repeat or comma separate. File setting: obfuscateJars.
+
+.PARAMETER ObfuscateRules
+    With Obfuscate: ProGuard rules files of yours, relative to the project, such as -keep lines for names your code
+    looks up. Repeat or comma separate. File setting: obfuscateRules.
+
+.PARAMETER ProGuard
+    With Obfuscate: a proguard.jar or ProGuard folder to use instead of downloading one. File setting: proguard.
+
+.PARAMETER EncryptStrings
+    Encrypt the string literals of the app's jar, so they cannot be read out of its class files. A deterrent, not secure
+    storage. File setting: encryptStrings=true.
+
+.PARAMETER EncryptJars
+    With EncryptStrings: other jars of yours to encrypt, by file name. Repeat or comma separate. File setting: encryptJars.
+
 .PARAMETER Output
     Where to write, relative to the project. Default: dist\app-images. Keep it short; Windows paths over about 260
     characters fail. File setting: output.
 #>
 param(
     [switch]$Init,
+    [switch]$Update,
     [string]$Name,
     [string]$MainClass,
     [string]$Project = (Get-Location).Path,
@@ -120,7 +147,13 @@ param(
     [string[]]$FileAssociation = @(),
     [string[]]$ShellVerb = @(),
     [string]$DocumentTypes = '',
-    [string]$Output = 'dist\app-images'
+    [string]$Output = 'dist\app-images',
+    [switch]$Obfuscate,
+    [string[]]$ObfuscateJars = @(),
+    [string[]]$ObfuscateRules = @(),
+    [string]$ProGuard = '',
+    [switch]$EncryptStrings,
+    [string[]]$EncryptJars = @()
 )
 
 # Everything else happens in the packager jar (java -jar rengl-packager.jar project), which package-app.sh starts the same

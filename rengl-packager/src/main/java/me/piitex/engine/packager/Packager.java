@@ -10,6 +10,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -60,6 +61,16 @@ public final class Packager {
                                        AllFilesystemObjects or *. <args> follow the app's exe, e.g. "%%1". Explorer sorts
                                        the entries of a target by <id>
               --jdk <platform>=<path>  Use this JDK for a platform instead of downloading Corretto's jmods; repeat
+              --obfuscate              Rename the classes, methods and fields of the main jar with ProGuard, so decompiled
+                                       code is hard to follow. Downloads ProGuard %s (GPL-2.0) the first time. Writes the
+                                       names' mapping into <output>/mapping: keep it to read stack traces, never ship it
+              --obfuscate-jar <file>   With --obfuscate: another jar of yours in the input folder to rename in; repeat
+              --obfuscate-rules <file> With --obfuscate: a ProGuard rules file of yours, such as -keep lines for names your
+                                       code looks up; repeat
+              --proguard <path>        With --obfuscate: a proguard.jar or ProGuard folder to use instead of downloading
+              --encrypt-strings        Encrypt the string literals of the main jar, so they cannot be read out of its class
+                                       files. A deterrent, not secure storage: the code that decrypts them ships with the app
+              --encrypt-jar <file>     With --encrypt-strings: another jar of yours in the input folder to encrypt; repeat
               --installer              Write an installer instead of the .zip / .tar.gz where there is one: a setup.exe
                                        for Windows (folder, desktop and Start menu shortcuts, uninstaller; run it with
                                        /S for a silent install) and a .deb and an .rpm for Linux. macOS keeps its .tar.gz
@@ -71,7 +82,7 @@ public final class Packager {
                                        that cannot open it
               --no-archive             Leave the folders; do not write the .zip / .tar.gz files (or installers)
               --help
-            """.formatted(Platform.all());
+            """.formatted(Platform.all(), Obfuscator.VERSION);
 
     private Packager() {
     }
@@ -142,7 +153,33 @@ public final class Packager {
         List<String> modules = modules(options, allJars);
         System.out.println("Java modules in the runtime: " + String.join(", ", modules));
 
+        List<String> obfuscate = chosenJars(options, "obfuscate", "obfuscate-jar", input, mainJar);
+        List<Path> rules = rulesFiles(options);
+        List<String> encrypt = chosenJars(options, "encrypt-strings", "encrypt-jar", input, mainJar);
+
         Files.createDirectories(output);
+        Path obfuscatedDir = obfuscate.isEmpty() ? null : Files.createTempDirectory(output, ".obfuscated-");
+        Path encryptedDir = encrypt.isEmpty() ? null : Files.createTempDirectory(output, ".encrypted-");
+        try {
+            // Renaming comes first: it cannot follow a name once the string that holds it is encrypted.
+            if (obfuscatedDir != null) {
+                Platform host = Platform.host();
+                Path jmods = jdkFinder.jmods(host != null ? host : platforms.getFirst());
+                Path mapping = output.resolve("mapping").resolve(app.name() + "-" + app.version() + ".txt");
+                Path proguard = options.containsKey("proguard") ? Path.of(required(options, "proguard")).toAbsolutePath() : null;
+                allJars = obfuscate(allJars, obfuscate, app.mainClass(), rules, jmods, mapping, proguard, obfuscatedDir);
+            }
+            if (encryptedDir != null) allJars = encryptStrings(allJars, encrypt, encryptedDir);
+            buildPlatforms(app, platforms, allJars, modules, jdkFinder, output, archive, installer, installerUi);
+        } finally {
+            if (obfuscatedDir != null) deleteTree(obfuscatedDir);
+            if (encryptedDir != null) deleteTree(encryptedDir);
+        }
+        System.out.println("\nDone.");
+    }
+
+    private static void buildPlatforms(AppSpec app, List<Platform> platforms, List<Path> allJars, List<String> modules, Jdks jdkFinder,
+                                       Path output, boolean archive, boolean installer, Path installerUi) throws Exception {
         for (Platform platform : platforms) {
             System.out.println("\n== " + platform.id() + " ==");
             List<Path> jars = jarsFor(allJars, platform);
@@ -176,7 +213,81 @@ public final class Packager {
                 System.out.println("  Archive: " + builder.archive(image, output));
             }
         }
-        System.out.println("\nDone.");
+    }
+
+    /** The names of the jars a rewriting step works on: none, or, with {@code --flag}, the main jar and any {@code --more}. */
+    private static List<String> chosenJars(Map<String, List<String>> options, String flag, String more, Path input, String mainJar) {
+        List<String> others = options.getOrDefault(more, List.of());
+        if (!options.containsKey(flag)) {
+            if (!others.isEmpty()) throw new IllegalArgumentException("--" + more + " needs --" + flag);
+            return List.of();
+        }
+        Set<String> names = new LinkedHashSet<>();
+        names.add(mainJar);
+        for (String other : others) {
+            if (!Files.isRegularFile(input.resolve(other))) throw new IllegalArgumentException("--" + more + " " + other + " is not in " + input);
+            names.add(other);
+        }
+        return List.copyOf(names);
+    }
+
+    private static List<Path> rulesFiles(Map<String, List<String>> options) {
+        if (!options.containsKey("obfuscate")) {
+            for (String needs : List.of("obfuscate-rules", "proguard")) {
+                if (options.containsKey(needs)) throw new IllegalArgumentException("--" + needs + " needs --obfuscate");
+            }
+        }
+        return options.getOrDefault("obfuscate-rules", List.of()).stream().map(file -> {
+            Path path = Path.of(file).toAbsolutePath();
+            if (!Files.isRegularFile(path)) throw new IllegalArgumentException("--obfuscate-rules " + path + " does not exist");
+            return path;
+        }).toList();
+    }
+
+    /** The app's jars with the named ones replaced, in place, by copies in {@code dir} that ProGuard has renamed the code of. */
+    private static List<Path> obfuscate(List<Path> jars, List<String> names, String mainClass, List<Path> rules, Path jmods, Path mapping,
+                                        Path proguard, Path dir) throws IOException, InterruptedException {
+        System.out.println("Renaming classes, methods and fields with ProGuard");
+        Path program = Obfuscator.program(proguard, Path.of(System.getProperty("user.home"), ".rengl", "proguard"));
+        Map<Path, Path> renamed = new LinkedHashMap<>();
+        List<Path> libraries = new ArrayList<>();
+        List<Path> result = new ArrayList<>(jars);
+        for (int i = 0; i < result.size(); i++) {
+            Path jar = result.get(i);
+            String name = jar.getFileName().toString();
+            if (names.contains(name)) {
+                Path copy = dir.resolve(name);
+                renamed.put(jar, copy);
+                result.set(i, copy);
+            } else if (Platform.classify(name) instanceof Platform.JarTarget.Any) {
+                libraries.add(jar);
+            }
+        }
+        Obfuscator.run(program, new Obfuscator.Job(renamed, libraries, jmods, mainClass, rules, mapping), dir);
+        System.out.println("  Mapping: " + mapping + "   (keep it to read this build's stack traces; do not ship it)");
+        if (rules.isEmpty() && jars.stream().anyMatch(jar -> jar.getFileName().toString().startsWith("rengl-ui-file-"))) {
+            System.out.println("  Note: rengl-ui-file finds a layout's handler methods by name. If your layouts name any, keep them with a rules file.");
+        }
+        return result;
+    }
+
+    /** The app's jars with the named ones replaced, in place, by copies in {@code dir} whose strings are encrypted. */
+    private static List<Path> encryptStrings(List<Path> jars, List<String> names, Path dir) throws IOException {
+        System.out.println("Encrypting strings");
+        List<Path> result = new ArrayList<>(jars);
+        for (int i = 0; i < result.size(); i++) {
+            Path jar = result.get(i);
+            String name = jar.getFileName().toString();
+            if (!names.contains(name)) continue;
+            Path copy = dir.resolve(name);
+            StringEncryptor.Result done = StringEncryptor.encrypt(jar, copy, jars);
+            System.out.println("  " + name + ": " + done.strings() + " strings in " + done.classes() + " classes");
+            if (!done.tooOld().isEmpty()) {
+                System.out.println("  Warning: " + done.tooOld().size() + " classes predate Java 11 and keep readable strings, such as " + done.tooOld().getFirst());
+            }
+            result.set(i, copy);
+        }
+        return result;
     }
 
     private static final String INSTALLER_JAR_SUFFIX = "-ui.jar";   // rengl-packager-<version>-ui.jar
@@ -263,7 +374,7 @@ public final class Packager {
         }
     }
 
-    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer");
+    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer", "obfuscate", "encrypt-strings");
 
     private static Map<String, List<String>> parse(String[] args) {
         Map<String, List<String>> options = new TreeMap<>();
