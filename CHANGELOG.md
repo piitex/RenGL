@@ -4,6 +4,7 @@
 
 - `MarkdownFormatPreset` reads tables written with pipes, and `FormattedTextOverlay` draws them as a grid: a bold header, columns aligned by the colons in the line of dashes, inline marks and links in the cells, and text that wraps when the table is wider than the page. `FormattedBlock` has a new `table` component (`TextTable`). See [Tables](docs/overlays/formatted-text-overlay.md#tables).
 - `FormattedTextOverlay.setLinkHandler(null)` now keeps links turned off after `setSource` or `setPreset`, which used to let them open in the browser again.
+- `MarkdownFormatPreset` reads checklists (`- [ ]` and `- [x]`), and `FormattedTextOverlay` gives each a check box that works: a click or Space ticks it, writes it into `getSource()` and runs `onTaskToggle`; `setTasksEditable(false)` makes them read-only. `FormattedBlock` has a new `task` component (`TaskBox`). See [Checklists](docs/overlays/formatted-text-overlay.md#checklists).
 
 ## 0.2.0
 

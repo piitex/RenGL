@@ -154,4 +154,28 @@ class MarkdownFormatPresetTest {
         assertTrue(parse(null).isEmpty());
         assertTrue(parse("```\n```").isEmpty());
     }
+
+    @Test
+    void aListItemStartingWithBracketsIsATask() {
+        String source = "- [ ] write **it**\r\n* [x] test it\n  + [X] twice\n2. [ ] ship it\n- [x]";
+        List<FormattedBlock> blocks = new MarkdownFormatPreset().parse(source);
+        assertEquals(List.of("write it", "test it", "twice", "ship it", ""), blocks.stream().map(FormattedBlock::text).toList());
+        assertEquals(List.of(false, true, true, false, true), blocks.stream().map(b -> b.task().checked()).toList());
+        assertEquals(List.of("", "", "", "2.", ""), blocks.stream().map(FormattedBlock::marker).toList(), "the box stands for a bullet");
+        assertTrue(blocks.get(2).indent() > blocks.get(1).indent());
+        assertEquals(1, blocks.getFirst().runs().size());
+        for (FormattedBlock block : blocks) {
+            int at = block.task().sourceIndex();
+            assertEquals('[', source.charAt(at - 1));
+            assertEquals(']', source.charAt(at + 1));
+            assertEquals(block.task().checked(), source.charAt(at) != ' ');
+        }
+    }
+
+    @Test
+    void bracketsThatAreNotATaskStayAsTheyAre() {
+        List<FormattedBlock> blocks = new MarkdownFormatPreset().parse("- [x](https://example.com)\n- [y] no\n- [ ]no\n\n[ ] not in a list");
+        assertTrue(blocks.stream().allMatch(b -> b.task() == null));
+        assertEquals(List.of("x", "[y] no", "[ ]no", "[ ] not in a list"), blocks.stream().map(FormattedBlock::text).toList());
+    }
 }

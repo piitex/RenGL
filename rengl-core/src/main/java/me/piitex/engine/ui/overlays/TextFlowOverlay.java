@@ -361,6 +361,12 @@ public class TextFlowOverlay extends TextOverlay implements Scrollable, Draggabl
         return scrollBarStyle.getThickness() + 2 * scrollBarStyle.getMargin();
     }
 
+    /** How far under the top of the box the middle of the first line's capitals is. */
+    float firstLineMiddle() {
+        Font font = getOrBuildFont();
+        return padding - FontMetricsCompat.of(font).getAscent() - font.getSize() * 0.36f;
+    }
+
     private float linePitch() {
         FontMetricsCompat m = FontMetricsCompat.of(getOrBuildFont());
         return -m.getAscent() + m.getDescent() + lineSpacing;

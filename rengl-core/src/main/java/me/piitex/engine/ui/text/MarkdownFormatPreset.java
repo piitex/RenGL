@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
  *   <li>A blank line as the paragraph separator. Everything else is a plain paragraph block.</li>
  *   <li>Bulleted lists ({@code - item}, {@code * item} or {@code + item}) and numbered ones ({@code 1. item}). A line
  *   indented under an item carries on its text, and an item indented two spaces or more sits one level in.</li>
+ *   <li>Task lists: a list item that starts with {@code [ ]} or {@code [x]}. It comes out as a block with a
+ *   {@link TaskBox}, which stands in place of a bullet.</li>
  *   <li>Fenced code blocks, between lines of three backticks. Their line breaks and spacing are kept, and they are drawn
  *   on a background.</li>
  *   <li>A line of three or more {@code -}, {@code *} or {@code _} ends the paragraph before it and draws nothing.</li>
@@ -43,6 +45,7 @@ public class MarkdownFormatPreset implements TextFormatPreset {
     private static final int MAX_LEVEL = 6;
     private static final Pattern BULLET = Pattern.compile("^(\\s*)[-*+] +(.*\\S.*)$");
     private static final Pattern NUMBERED = Pattern.compile("^(\\s*)(\\d{1,4})[.)] +(.*\\S.*)$");
+    private static final Pattern TASK = Pattern.compile("^\\[([ xX])](?:\\s+(.*))?$");
     private static final Pattern RULE = Pattern.compile("^\\s*([-*_])(\\s*\\1){2,}\\s*$");
     private static final Pattern DELIMITER_CELL = Pattern.compile("^:?-+:?$");
 
@@ -145,6 +148,7 @@ public class MarkdownFormatPreset implements TextFormatPreset {
         List<String> code = new ArrayList<>();
 
         String[] lines = source.split("\r?\n", -1);
+        int[] starts = lineStarts(source, lines);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i].stripTrailing();
 
@@ -190,9 +194,9 @@ public class MarkdownFormatPreset implements TextFormatPreset {
                 i--;
                 parse.addTable(rows, alignments);
             } else if (bullet.matches()) {
-                parse.startItem("•", bullet.group(1), bullet.group(2));
+                parse.startItem("•", bullet.group(1), bullet.group(2), starts[i] + bullet.start(2));
             } else if (numbered.matches()) {
-                parse.startItem(numbered.group(2) + ".", numbered.group(1), numbered.group(3));
+                parse.startItem(numbered.group(2) + ".", numbered.group(1), numbered.group(3), starts[i] + numbered.start(3));
             } else if (parse.item != null && Character.isWhitespace(line.charAt(0))) {
                 parse.item.append(' ').append(line.strip());
             } else {
@@ -214,6 +218,7 @@ public class MarkdownFormatPreset implements TextFormatPreset {
         StringBuilder item;
         String marker = "";
         float indent;
+        TaskBox task;
         boolean afterList;
 
         Parse(List<FormattedBlock> blocks) {
@@ -224,10 +229,18 @@ public class MarkdownFormatPreset implements TextFormatPreset {
             blocks.add(block);
         }
 
-        void startItem(String marker, String leading, String text) {
+        /** Opens a list item; {@code at} is where in the source its text begins. */
+        void startItem(String marker, String leading, String text, int at) {
             flushParagraph();
             flushItem();
             int depth = Math.min(3, leading.replace("\t", "  ").length() / 2);
+            Matcher box = TASK.matcher(text);
+            task = null;
+            if (box.matches()) {
+                task = new TaskBox(!box.group(1).equals(" "), at + 1);
+                text = box.group(2) == null ? "" : box.group(2);
+                if (marker.equals("•")) marker = ""; // the box stands for the bullet
+            }
             this.item = new StringBuilder(text.strip());
             this.marker = marker;
             this.indent = listIndent + depth * 16f;
@@ -236,8 +249,8 @@ public class MarkdownFormatPreset implements TextFormatPreset {
         void flushItem() {
             if (item == null) return;
             float before = blocks.isEmpty() ? 0f : afterList ? listItemSpacing : paragraphSpacing;
-            MarkdownInline.Parsed text = MarkdownInline.parse(item.toString());
-            add(new FormattedBlock(text.text(), bodyStyle, before, 0f, indent, marker, null, text.runs()));
+            MarkdownInline.Parsed text = MarkdownInline.parse(item.toString().strip());
+            add(new FormattedBlock(text.text(), bodyStyle, before, 0f, indent, marker, null, text.runs(), null, task));
             afterList = true;
             item = null;
         }
@@ -275,7 +288,7 @@ public class MarkdownFormatPreset implements TextFormatPreset {
             }
             TextTable table = new TextTable(rows.getFirst(), rows.subList(1, rows.size()), alignments, tableBorderColor, tableHeaderBackground);
             add(new FormattedBlock(String.join("\n", plain), bodyStyle, blocks.isEmpty() ? 0f : paragraphSpacing, 0f, 0f, "", null,
-                    List.of(), table));
+                    List.of(), table, null));
             afterList = false;
         }
 
@@ -283,6 +296,15 @@ public class MarkdownFormatPreset implements TextFormatPreset {
             flushParagraph();
             flushItem();
         }
+    }
+
+    /** Where in {@code source} each of the {@code lines} it was split into begins. */
+    private static int[] lineStarts(String source, String[] lines) {
+        int[] starts = new int[lines.length];
+        for (int i = 1; i < lines.length; i++) {
+            starts[i] = source.indexOf('\n', starts[i - 1] + lines[i - 1].length()) + 1;
+        }
+        return starts;
     }
 
     /**

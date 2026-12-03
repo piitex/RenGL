@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) › [Overlays](README.md)
 
-`me.piitex.engine.ui.overlays.FormattedTextOverlay` is **scrollable text built from headings, paragraphs, lists, code and tables**,
+`me.piitex.engine.ui.overlays.FormattedTextOverlay` is **scrollable text built from headings, paragraphs, lists, checklists, code and tables**,
 parsed from raw marked-up source through a pluggable `TextFormatPreset`. It's the widget behind something like
 a Terms of Service screen: mixed heading sizes and body text, wrapped and scrolled.
 
@@ -54,7 +54,10 @@ public interface TextFormatPreset {
 }
 
 public record FormattedBlock(String text, TextStyle style, float spacingBefore, float spacingAfter,
-                             float indent, String marker, Paint background, List<InlineRun> runs, TextTable table) {}
+                             float indent, String marker, Paint background, List<InlineRun> runs, TextTable table,
+                             TaskBox task) {}
+
+public record TaskBox(boolean checked, int sourceIndex) {}
 
 public record TextTable(List<TextTable.Cell> header, List<List<TextTable.Cell>> rows, List<TextAlign> alignments,
                         Paint borderColor, Paint headerBackground) {
@@ -77,6 +80,8 @@ A block can also be a **list item**: its `marker` (a bullet, or `1.`) is drawn a
 so a long item wraps under its own text and not under the bullet. A block with a `background` is a **code block**: the
 paint is drawn behind it with a little padding round the text, and the line breaks in its text are kept. A block with a
 `table` is drawn as a grid of those cells; its `text` holds the same cells as plain lines, for code that only reads text.
+A block with a `task` gets a check box between its marker and its text. `TaskBox.sourceIndex` is where in the source the
+character is that reads `x` when ticked and a space when not, which a click rewrites; -1 leaves the source alone.
 A preset that
 makes plain paragraphs only uses the four-argument constructor, `new FormattedBlock(text, style, before, after)`.
 
@@ -99,6 +104,7 @@ The part of Markdown that documentation needs:
 - Fenced code between lines of three backticks. Line breaks and spacing are kept, and the block is drawn on a faint
   background (`setCodeBackground`, or null for none) in the code style (`setCodeStyle`).
 - A line of three or more `-`, `*` or `_` ends the paragraph before it and draws nothing.
+- [Checklists](#checklists): list items starting with `[ ]` or `[x]`, with boxes that can be clicked.
 - [Tables](#tables) written with pipes.
 
 Inline marks style the text inside a block:
@@ -141,6 +147,34 @@ doc.setSource("""
         ```
         """);
 ```
+
+#### Checklists
+
+```markdown
+- [x] Run the tests
+- [ ] Tag the release
+  - [ ] and push the tag
+1. [ ] numbered items can be tasks too
+```
+
+A list item that starts with `[ ]` or `[x]` (or `[X]`), followed by a space or nothing, gets a check box, in place of
+the bullet or after the number. The boxes work: a click, or Space when one has the keyboard focus, ticks or empties it
+and writes the change into `getSource()`, touching only the character between that item's brackets. The page is not
+parsed again, so it stays where it is scrolled to. `onTaskToggle` runs after each click, which is the place to save:
+
+```java
+FormattedTextOverlay list = new FormattedTextOverlay(400, 300, new MarkdownFormatPreset());
+list.setSource("""
+        - [x] Run the tests
+        - [ ] Tag the release
+        """);
+list.onTaskToggle(change -> {
+    System.out.println(change.index() + " " + change.text() + " " + change.checked());
+    String markdown = list.getSource(); // already updated: write this to your file or settings
+});
+```
+
+`setTasksEditable(false)` draws the boxes disabled, for a list that is only there to be read.
 
 #### Tables
 
@@ -228,7 +262,9 @@ bold font, but works with any typeface. See [TextOverlay](text-overlay.md#weight
 
 | Method | Description |
 |---|---|
-| `getSource()/setSource(String)` | The raw marked-up text; setting re-parses and rebuilds every block |
+| `getSource()/setSource(String)` | The raw marked-up text, with the tasks ticked since; setting re-parses and rebuilds every block |
+| `onTaskToggle(Consumer<TaskToggle>)` | Runs after a checklist box is clicked, with the task's index, text and new state |
+| `isTasksEditable()/setTasksEditable(boolean)` | Whether checklist boxes can be clicked; true by default |
 | `getPreset()/setPreset(TextFormatPreset)` | The syntax; setting parses the current source again with it |
 | `setLinkHandler(Consumer<String>)` | What a click on a link does; default opens it in the browser |
 | Inherited | Everything on [`ScrollContainer`](../containers/scroll-container.md) — scroll speed, scrollbar style, `scrollTo`/`scrollBy`, theming |

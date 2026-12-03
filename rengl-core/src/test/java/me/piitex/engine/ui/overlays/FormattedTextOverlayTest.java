@@ -1,5 +1,10 @@
 package me.piitex.engine.ui.overlays;
 
+import org.lwjgl.glfw.GLFW;
+import me.piitex.engine.ui.scroll.ScrollContainer;
+import me.piitex.engine.input.InputProcessor;
+import me.piitex.engine.WindowOptions;
+import me.piitex.engine.Window;
 import me.piitex.engine.ui.Element;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.text.BracketFormatPreset;
@@ -213,5 +218,75 @@ class FormattedTextOverlayTest {
     void aBlockWithNoLinkDoesNotTakeClicks() {
         FormattedTextOverlay overlay = make("a **bold** word");
         assertNull(of(overlay, TextFlowOverlay.class).getFirst().getMouseClickListenerConsumer());
+    }
+
+    private static final String TASKS = "# List\r\n\r\n- [ ] first\r\n- [x] second\r\n- plain";
+
+    @Test
+    void aTaskHasABoxInFrontOfItsText() {
+        FormattedTextOverlay overlay = make(TASKS);
+        List<CheckBoxOverlay> boxes = of(overlay, CheckBoxOverlay.class);
+        assertEquals(2, boxes.size());
+        assertFalse(boxes.getFirst().isChecked());
+        assertTrue(boxes.get(1).isChecked());
+        assertEquals("first", boxes.getFirst().getAccessibleName());
+        TextFlowOverlay first = of(overlay, TextFlowOverlay.class).get(1);
+        assertTrue(first.getX() >= boxes.getFirst().getX() + boxes.getFirst().getWidth());
+        assertTrue(boxes.getFirst().getY() >= first.getY());
+        assertTrue(boxes.getFirst().getY() + boxes.getFirst().getHeight() <= first.getY() + first.getHeight() + 1, "level with its line");
+        overlay.setSource(TASKS);
+        assertEquals(2, of(overlay, CheckBoxOverlay.class).size(), "boxes go with their blocks");
+    }
+
+    @Test
+    void tickingABoxWritesItIntoTheSource() {
+        FormattedTextOverlay overlay = make(TASKS);
+        List<FormattedTextOverlay.TaskToggle> seen = new ArrayList<>();
+        List<String> saved = new ArrayList<>();
+        overlay.onTaskToggle(change -> {
+            seen.add(change);
+            saved.add(overlay.getSource());
+        });
+        List<CheckBoxOverlay> boxes = of(overlay, CheckBoxOverlay.class);
+        boxes.getFirst().activate();
+        boxes.get(1).activate();
+        assertEquals(List.of(new FormattedTextOverlay.TaskToggle(0, "first", true),
+                new FormattedTextOverlay.TaskToggle(1, "second", false)), seen);
+        assertEquals(TASKS.replace("[ ] first", "[x] first"), saved.getFirst(), "already written when the listener runs");
+        assertEquals("# List\r\n\r\n- [x] first\r\n- [ ] second\r\n- plain", overlay.getSource());
+        overlay.setPreset(new MarkdownFormatPreset());
+        assertEquals(List.of(true, false), of(overlay, CheckBoxOverlay.class).stream().map(CheckBoxOverlay::isChecked).toList());
+    }
+
+    @Test
+    void tasksCanBeShownWithoutBeingClickable() {
+        FormattedTextOverlay overlay = make(TASKS);
+        overlay.setTasksEditable(false);
+        assertTrue(of(overlay, CheckBoxOverlay.class).stream().allMatch(CheckBoxOverlay::isDisabled));
+        overlay.setSource(TASKS);
+        assertTrue(of(overlay, CheckBoxOverlay.class).stream().allMatch(CheckBoxOverlay::isDisabled), "nor those built later");
+        overlay.setTasksEditable(true);
+        assertTrue(of(overlay, CheckBoxOverlay.class).stream().noneMatch(CheckBoxOverlay::isDisabled));
+    }
+
+    @Test
+    void aMouseClickOnABoxTicksItEvenWhenScrolled() {
+        Window window = new Window(new WindowOptions("test").setDimensions(400, 200));
+        InputProcessor processor = new InputProcessor();
+        FormattedTextOverlay overlay = new FormattedTextOverlay(300, 100, new MarkdownFormatPreset());
+        overlay.setSource("filler\n\n".repeat(8) + "- [ ] at the end");
+        ScrollContainer page = new ScrollContainer(0, 0, 400, 200);
+        page.addElement(overlay);
+        window.addContainer(page);
+        overlay.scrollTo(0, 10_000);
+        CheckBoxOverlay box = of(overlay, CheckBoxOverlay.class).getFirst();
+        window.getInputManager().onCursorPos(0, box.getAbsoluteX() + 5, box.getAbsoluteY() + 5);
+        window.getInputManager().onMouseButton(0, GLFW.GLFW_MOUSE_BUTTON_LEFT, GLFW.GLFW_PRESS, 0);
+        processor.processEvents(window);
+        window.getInputManager().onMouseButton(0, GLFW.GLFW_MOUSE_BUTTON_LEFT, GLFW.GLFW_RELEASE, 0);
+        processor.processEvents(window);
+        assertTrue(box.isChecked());
+        assertTrue(overlay.getSource().endsWith("- [x] at the end"));
+        assertTrue(overlay.getScrollOffsetY() > 0, "and the page stays where it was");
     }
 }
