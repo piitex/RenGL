@@ -81,7 +81,8 @@ class InstallerWindowTest {
      * A script that leaves the window open has it closed when the script ends.
      */
     private static Outcome drive(String failure, Script script) throws Exception {
-        InstallerWindow window = new InstallerWindow(SetupInfo.preview(), null, "C:\\Temp\\Sample App", null, failure);
+        SetupProcess.Offer offer = SetupProcess.Offer.read(java.util.Map.of(), "C:\\Temp\\Sample App", "C:\\Temp\\For Everyone");
+        InstallerWindow window = new InstallerWindow(SetupInfo.preview(), null, offer, null, failure);
         window.keepHidden();
         Throwable[] problem = new Throwable[1];
         boolean[] opened = new boolean[1];

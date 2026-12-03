@@ -400,14 +400,25 @@ longer on a desktop CPU.
 
 **Windows: `MyApp-1.0.0-windows-x64-setup.exe`.** One file: a small native setup program
 (`rengl-packager/native/windows/setup.c`, built once and checked in) with the image appended to it as a zip. Run it and
-it asks for the install folder and offers **a desktop shortcut** and **a Start menu shortcut** (both ticked), then
-offers to launch the app. It installs for the current user, by default into `%LOCALAPPDATA%\Programs\MyApp`, so it needs
+it asks for the install folder and offers **a desktop shortcut** and **a Start menu shortcut** (both ticked on a first
+install), then offers to launch the app. It installs for the current user, by default into `%LOCALAPPDATA%\Programs\MyApp`, so it needs
 no administrator rights, and it adds an Apps & features entry. It also writes `uninstall.exe` into the install folder.
 The uninstaller removes exactly the files the installer wrote, plus the shortcuts and the registry entry, so a folder
 chosen by mistake only loses what the installer put there. Files the app made itself in its install folder stay, and so
 does the data it keeps in its data folder.
 
-**Install for all users** is a third choice, unticked. It installs into `%ProgramFiles%\MyApp` instead, puts the
+**Installing over an earlier version** of the same app (the same `--identifier`) removes the files the earlier setup
+wrote that the new one no longer has, such as the jar of the version before, and the folders that leaves empty. A file
+that cannot be removed because it is in use stays listed, so a later upgrade or the uninstaller still takes it. Files
+the setup did not write are not touched. A shortcut from the earlier install also stays when the upgrade is run with it
+unticked, and the uninstaller still removes it.
+
+**The setup starts with the earlier install's choices**: its folder, **Install for all users** ticked if it was installed
+that way, and each shortcut ticked if that install's shortcut is still there. When the app is installed both for the
+current user and for everyone, the one installed last is offered, and ticking or unticking **Install for all users**
+switches to the other's choices, unless you have changed them.
+
+**Install for all users** is a third choice, unticked on a first install. It installs into `%ProgramFiles%\MyApp` instead, puts the
 shortcuts in the shared Desktop and Start menu folders, and writes the Apps & features entry for the whole computer.
 That needs administrator rights, so the setup starts a second copy of itself and Windows asks the person to confirm; if
 they decline, nothing is installed. The uninstaller of such an install asks the same way. An app that writes into its
@@ -430,8 +441,8 @@ C:\Tools\MyApp\uninstall.exe /S
 |---|---|
 | `/S` | Silent: no window |
 | `/DIR=path` | Install folder |
-| `/DESKTOP=0` or `1` | Desktop shortcut (default 1) |
-| `/STARTMENU=0` or `1` | Start menu shortcut (default 1) |
+| `/DESKTOP=0` or `1` | Desktop shortcut (default 1, or what the install already in that folder has) |
+| `/STARTMENU=0` or `1` | Start menu shortcut (default 1, or what the install already in that folder has) |
 | `/ALLUSERS=0` or `1` | Install for all users (default 0). Asks Windows for administrator rights unless it already has them, and `/DIR` then defaults to `%ProgramFiles%\MyApp` |
 | `/LAUNCH` | Start the app when done |
 | `/PROGRESS` | Print `progress=<percent>` lines on stdout, and `error=<text>` if it fails. The [RenGL window](#a-rengl-window-for-the-setup) reads these |

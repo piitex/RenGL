@@ -8,6 +8,9 @@
  *
  *     setup.exe /S [/DIR=C:\Some\Folder] [/DESKTOP=0|1] [/STARTMENU=0|1] [/ALLUSERS=0|1] [/LAUNCH] [/PROGRESS]
  *
+ * Where the app is installed already, the wizard starts with that install's choices (findOffers), and a silent run without
+ * /DESKTOP or /STARTMENU keeps the shortcuts the install in its folder has.
+ *
  * /PROGRESS prints "progress=<percent>" lines, and "error=<text>" if it fails, on stdout.
  *
  * When setup.ini names a ui=<launcher> and the zip holds a ui/ folder, the wizard is replaced by that RenGL app (see
@@ -20,7 +23,8 @@
  * uninstaller does the same. It writes
  * uninstall.exe (a copy of this program without the payload) and uninstall.dat (every file it wrote) beside the app, and
  * an Apps & features entry. uninstall.exe removes exactly the files that list holds, so a folder chosen by mistake
- * (Documents, say) only ever loses what the installer put there.
+ * (Documents, say) only ever loses what the installer put there. Installing over an earlier version of the same app removes
+ * the files its list holds that the new version no longer has, and keeps listing the earlier shortcuts this run does not make.
  *
  * setup.ini may also hold repeated verb= and assoc= lines: Explorer right-click entries and Open with registrations, written
  * into the same hive as the Apps & features entry and listed in uninstall.dat so that they are removed again (registerShell).
@@ -759,6 +763,118 @@ static int installElevated(Job *j) {
     return failJob(j, error[0] ? error : L"The installation with administrator rights did not finish.", NULL);
 }
 
+/* Whether this payload installs a file or folder of this name (relative, with backslashes), compared as NTFS does. */
+static int inPayload(const wchar_t *rel) {
+    for (int i = 0; i < entryCount; i++) {
+        if (wcscmp(entries[i].name, L"setup.ini") == 0 || isUiEntry(entries[i].name)) continue;
+        wchar_t name[PATHLEN];
+        wcsncpy_s(name, PATHLEN, entries[i].name, _TRUNCATE);
+        for (wchar_t *p = name; *p; p++) if (*p == L'/') *p = L'\\';
+        size_t n = wcslen(name);
+        if (n && name[n - 1] == L'\\') name[n - 1] = 0;  /* a folder's entry */
+        if (CompareStringOrdinal(name, -1, rel, -1, TRUE) == CSTR_EQUAL) return 1;
+    }
+    return 0;
+}
+
+/*
+ * An upgrade: removes what the earlier install's list (old) holds and this payload no longer has, such as the jar of the
+ * version before, and the folders that leaves empty. A file that cannot be removed goes on the new list (dat) instead, so
+ * that a later upgrade or the uninstaller still takes it. Nothing that was not on the old list is touched.
+ */
+static void removeStale(const wchar_t *dir, const char *old, size_t size, Sb *dat) {
+    wchar_t rel[PATHLEN], path[PATHLEN];
+    size_t pos = 0;
+    while (nextIniValue(old, size, "file", &pos, rel, PATHLEN)) {
+        if (!safeName(rel) || inPayload(rel)) continue;
+        joinPath(path, dir, rel);
+        if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
+            sbAdd(dat, "file="); sbAddW(dat, rel); sbAdd(dat, "\n");
+            continue;
+        }
+        for (wchar_t *s; (s = wcsrchr(rel, L'\\')) != NULL;) {
+            *s = 0;
+            if (inPayload(rel)) break;
+            joinPath(path, dir, rel);
+            if (!RemoveDirectoryW(path)) break;
+        }
+    }
+}
+
+/* The list an earlier install of this same app left in dir, or NULL. The caller frees it. */
+static char *earlierList(const wchar_t *dir, size_t *size) {
+    wchar_t path[PATHLEN], id[256];
+    joinPath(path, dir, L"uninstall.dat");
+    char *text = (char *) readFile(path, size);
+    if (!text) return NULL;
+    iniValue(text, *size, "id", id, 256);
+    if (wcscmp(id, appId) == 0) return text;
+    free(text);  /* another app's folder: its files are not this one's to remove */
+    return NULL;
+}
+
+/* The shortcut an install's list names under key, if it is still there. out holds PATHLEN characters. */
+static int listedShortcut(const char *list, size_t size, const char *key, wchar_t *out) {
+    iniValue(list, size, key, out, PATHLEN);
+    size_t n = wcslen(out);
+    return n >= 4 && _wcsicmp(out + n - 4, L".lnk") == 0 && fileExists(out);
+}
+
+/* What the setup offers for the current user, or for everyone: what the install of this app there has, if there is one. */
+typedef struct {
+    int found;
+    wchar_t dir[PATHLEN];
+    int desktop, startMenu;
+    FILETIME when;               /* when its list was written, to tell which of two installs is the later one */
+} Offer;
+
+/* Reads the choices of the install in o->dir. Without one they are those of a first install: both shortcuts. */
+static void readInstall(Offer *o) {
+    wchar_t path[PATHLEN], link[PATHLEN];
+    size_t size = 0;
+    char *list = earlierList(o->dir, &size);
+    o->found = list != NULL;
+    o->desktop = o->startMenu = 1;
+    memset(&o->when, 0, sizeof o->when);
+    if (!list) return;
+    o->desktop = listedShortcut(list, size, "desktop", link);
+    o->startMenu = listedShortcut(list, size, "startmenu", link);
+    free(list);
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    joinPath(path, o->dir, L"uninstall.dat");
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &data)) o->when = data.ftLastWriteTime;
+}
+
+/*
+ * The offers for the current user (offers[0]) and for everyone (offers[1]), and which of the two to start with: the one
+ * installed already, or the later of two. When only one is installed, the other starts with the same shortcuts.
+ */
+static int findOffers(Offer offers[2]) {
+    for (int all = 0; all < 2; all++) {
+        defaultDir(offers[all].dir, all);
+        readInstall(&offers[all]);
+    }
+    if (offers[0].found != offers[1].found) {
+        const Offer *from = &offers[offers[1].found];
+        Offer *to = &offers[offers[0].found];
+        to->desktop = from->desktop;
+        to->startMenu = from->startMenu;
+    }
+    return offers[1].found && (!offers[0].found || CompareFileTime(&offers[1].when, &offers[0].when) > 0);
+}
+
+/*
+ * An upgrade: the shortcut the earlier install's list (old) names under key, if it is still there, stays the uninstaller's
+ * business when this run makes none (link is then empty, and takes its path). One this run made under another path
+ * replaces it, so the earlier one goes.
+ */
+static void keepShortcut(const char *old, size_t size, const char *key, wchar_t *link) {
+    wchar_t before[PATHLEN];
+    if (!listedShortcut(old, size, key, before)) return;
+    if (!link[0]) wcscpy_s(link, PATHLEN, before);
+    else if (CompareStringOrdinal(before, -1, link, -1, TRUE) != CSTR_EQUAL) DeleteFileW(before);
+}
+
 static int install(Job *j) {
     wchar_t path[PATHLEN], exe[PATHLEN];
     Sb dat = {0};
@@ -768,6 +884,8 @@ static int install(Job *j) {
 
     if (j->allUsers && !j->elevatedCopy && !isElevated()) return installElevated(j);
     if (!makeDirs(j->dir)) return failJob(j, L"Could not create the folder:", j->dir);
+    size_t oldSize = 0;
+    char *old = earlierList(j->dir, &oldSize);  /* read now, it is overwritten at the end */
     for (int i = 0; i < entryCount; i++) {
         if (wcscmp(entries[i].name, L"setup.ini") == 0 || isUiEntry(entries[i].name)) continue;
         if (!safeName(entries[i].name)) return failJob(j, L"The installer is damaged (bad file name).", entries[i].name);
@@ -841,6 +959,9 @@ static int install(Job *j) {
     }
     CloseHandle(u);
 
+    /* Only now that every new file is in place, so a setup that fails part way takes nothing from the old install. */
+    if (old) removeStale(j->dir, old, oldSize, &dat);
+
     joinPath(exe, j->dir, appExe);
     wchar_t desktopLink[PATHLEN] = L"", menuLink[PATHLEN] = L"";
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -853,6 +974,11 @@ static int install(Job *j) {
         if (!menuLink[0] || !makeShortcut(menuLink, exe, j->dir, appDesc[0] ? appDesc : appName)) menuLink[0] = 0;
     }
     CoUninitialize();
+    if (old) {
+        keepShortcut(old, oldSize, "desktop", desktopLink);
+        keepShortcut(old, oldSize, "startmenu", menuLink);
+        free(old);
+    }
     sbAdd(&dat, "desktop="); sbAddW(&dat, desktopLink); sbAdd(&dat, "\n");
     sbAdd(&dat, "startmenu="); sbAddW(&dat, menuLink); sbAdd(&dat, "\n");
     int registered = registerShell(hive(j->allUsers), exe, &dat);
@@ -1053,6 +1179,7 @@ static HFONT uiFont, titleFont;
 static int dpi = 96;
 static int state = STATE_OPTIONS;
 static Job job;
+static Offer offers[2];          /* the wizard's starting choices for the current user and for everyone */
 static wchar_t installedExe[PATHLEN];
 static wchar_t installedDir[PATHLEN];
 
@@ -1125,13 +1252,17 @@ static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_BROWSE: browse(); return 0;
         case ID_ALLUSERS:
             if (HIWORD(wp) == BN_CLICKED) {
-                /* The folder follows the choice, unless the person has typed their own. */
-                wchar_t now[PATHLEN], before[PATHLEN], after[PATHLEN];
+                /* The folder and the shortcuts follow the choice, unless the person has changed them. */
+                wchar_t now[PATHLEN];
                 int all = IsDlgButtonChecked(hwnd, ID_ALLUSERS) == BST_CHECKED;
+                const Offer *before = &offers[!all], *after = &offers[all];
                 GetWindowTextW(item(ID_DIR), now, PATHLEN);
-                defaultDir(before, !all);
-                defaultDir(after, all);
-                if (_wcsicmp(now, before) == 0) SetWindowTextW(item(ID_DIR), after);
+                if (_wcsicmp(now, before->dir) == 0) SetWindowTextW(item(ID_DIR), after->dir);
+                if ((IsDlgButtonChecked(hwnd, ID_DESKTOP) == BST_CHECKED) == before->desktop
+                        && (IsDlgButtonChecked(hwnd, ID_MENU) == BST_CHECKED) == before->startMenu) {
+                    CheckDlgButton(hwnd, ID_DESKTOP, after->desktop ? BST_CHECKED : BST_UNCHECKED);
+                    CheckDlgButton(hwnd, ID_MENU, after->startMenu ? BST_CHECKED : BST_UNCHECKED);
+                }
             }
             return 0;
         case IDOK:
@@ -1227,15 +1358,15 @@ static int runWizard(int nShow) {
     control(L"STATIC", appDesc, 0, ID_DESC, 24, 80, 452, 36);
 
     control(L"STATIC", L"Install location:", 0, ID_DIRLABEL, 24, 128, 452, 18);
-    wchar_t dir[PATHLEN];
-    defaultDir(dir, 0);
-    control(L"EDIT", dir, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_DIR, 24, 150, 364, 24);
+    int all = findOffers(offers);
+    control(L"EDIT", offers[all].dir, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, ID_DIR, 24, 150, 364, 24);
     control(L"BUTTON", L"Browse...", WS_TABSTOP | BS_PUSHBUTTON, ID_BROWSE, 396, 149, 80, 26);
     control(L"BUTTON", L"Create a desktop shortcut", WS_TABSTOP | BS_AUTOCHECKBOX, ID_DESKTOP, 24, 192, 452, 22);
     control(L"BUTTON", L"Add to the Start menu", WS_TABSTOP | BS_AUTOCHECKBOX, ID_MENU, 24, 218, 452, 22);
     control(L"BUTTON", L"Install for all users (asks for administrator permission)", WS_TABSTOP | BS_AUTOCHECKBOX, ID_ALLUSERS, 24, 244, 452, 22);
-    CheckDlgButton(window, ID_DESKTOP, BST_CHECKED);
-    CheckDlgButton(window, ID_MENU, BST_CHECKED);
+    CheckDlgButton(window, ID_DESKTOP, offers[all].desktop ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(window, ID_MENU, offers[all].startMenu ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(window, ID_ALLUSERS, all ? BST_CHECKED : BST_UNCHECKED);
 
     HWND bar = control(PROGRESS_CLASSW, L"", PBS_SMOOTH, ID_PROGRESS, 24, 192, 452, 18);
     SendMessageW(bar, PBM_SETRANGE32, 0, 100);
@@ -1266,9 +1397,10 @@ static int runWizard(int nShow) {
  * When the payload carries a ui/ folder (setup.ini says ui=<launcher>), that folder is a small RenGL app-image whose window
  * is the installer you see. This program only unpacks it into the temp folder, runs it with
  *
- *     <launcher> --setup <this exe> --dir <default install folder> --ready <file>
+ *     <launcher> --setup <this exe> --ready <file> --dir <folder> --desktop 0|1 --startmenu 0|1
+ *                --all-dir <folder> --all-desktop 0|1 --all-startmenu 0|1 --all-users 0|1
  *
- * and waits. The program shows the options, then runs this exe again with /S /PROGRESS to do the installing, and reads the
+ * (the starting choices for the current user and for everyone, and which of the two is ticked) and waits. The program shows the options, then runs this exe again with /S /PROGRESS to do the installing, and reads the
  * progress lines from its stdout. It creates the --ready file once its window is up, and exits with UI_NO_WINDOW if it
  * could not open one (no usable graphics driver, say), in which case the wizard above is shown instead.
  */
@@ -1392,9 +1524,15 @@ static void pumpMessages(void) {
     }
 }
 
+/* A folder as the end of a quoted argument: one ending in a backslash (a drive's root) would escape the closing quote. */
+static void quotable(wchar_t *dir) {
+    size_t n = wcslen(dir);
+    if (n && dir[n - 1] == L'\\' && n + 1 < PATHLEN) { dir[n] = L'\\'; dir[n + 1] = 0; }
+}
+
 /* Runs the RenGL setup program. Returns its exit code, or UI_FALLBACK when it could not be run or had no window to show. */
 static int runUi(void) {
-    wchar_t temp[PATHLEN], dir[PATHLEN], exe[PATHLEN], ready[PATHLEN], start[PATHLEN], cmd[PATHLEN * 3];
+    wchar_t temp[PATHLEN], dir[PATHLEN], exe[PATHLEN], ready[PATHLEN], cmd[PATHLEN * 6];
     DWORD n = GetTempPathW(PATHLEN, temp);
     if (!n || n >= PATHLEN) return UI_FALLBACK;
     while (n > 3 && temp[n - 1] == L'\\') temp[--n] = 0;
@@ -1407,8 +1545,14 @@ static int runUi(void) {
     if (makeDirs(dir) && extractUi(dir)) {
         joinPath(exe, dir, appUi);
         joinPath(ready, dir, L"ready");
-        defaultDir(start, 0);
-        swprintf(cmd, PATHLEN * 3, L"\"%ls\" --setup \"%ls\" --dir \"%ls\" --ready \"%ls\"", exe, selfPath, start, ready);
+        int all = findOffers(offers);
+        quotable(offers[0].dir);
+        quotable(offers[1].dir);
+        swprintf(cmd, PATHLEN * 6,
+                 L"\"%ls\" --setup \"%ls\" --ready \"%ls\" --dir \"%ls\" --desktop %d --startmenu %d"
+                 L" --all-dir \"%ls\" --all-desktop %d --all-startmenu %d --all-users %d",
+                 exe, selfPath, ready, offers[0].dir, offers[0].desktop, offers[0].startMenu,
+                 offers[1].dir, offers[1].desktop, offers[1].startMenu, all);
         STARTUPINFOW si = { sizeof si };
         PROCESS_INFORMATION pi;
         if (fileExists(exe) && CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) {
@@ -1475,8 +1619,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdLine, int nShow) {
         job.allUsers = allUsers;
         job.elevatedCopy = elevatedCopy;
         if (!job.dir[0]) defaultDir(job.dir, job.allUsers);
-        job.desktop = desktop < 0 ? 1 : desktop;
-        job.startMenu = menu < 0 ? 1 : menu;
+        Offer *before = &offers[0];      /* a shortcut no switch speaks for is as the install in that folder has it */
+        wcscpy_s(before->dir, PATHLEN, job.dir);
+        readInstall(before);
+        job.desktop = desktop < 0 ? before->desktop : desktop;
+        job.startMenu = menu < 0 ? before->startMenu : menu;
         job.window = NULL;
         if (!install(&job)) {
             report("error=", job.error);

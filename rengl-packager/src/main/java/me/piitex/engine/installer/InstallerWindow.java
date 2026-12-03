@@ -37,7 +37,7 @@ final class InstallerWindow {
     private String previewFailure;     // preview only: the reason the first pretend install fails with, or null to succeed
     private boolean hidden;            // tests drive the window with posted messages and don't need it on screen
 
-    private final String perUserFolder;   // what the install folder starts as; for everyone it starts as the Program Files one
+    private final SetupProcess.Offer offer;   // what the options start as, for the current user and for everyone
     private SetupProcess.Choices choices;
     private Window window;
     private Container page;
@@ -48,13 +48,13 @@ final class InstallerWindow {
     private volatile boolean shown;
     private int exitCode;
 
-    InstallerWindow(SetupInfo info, Path setupProgram, String folder, Path readyFile, String previewFailure) {
+    InstallerWindow(SetupInfo info, Path setupProgram, SetupProcess.Offer offer, Path readyFile, String previewFailure) {
         this.info = info;
         this.setupProgram = setupProgram;
         this.readyFile = readyFile;
         this.previewFailure = previewFailure;
-        this.perUserFolder = folder;
-        this.choices = new SetupProcess.Choices(folder, true, true, false);
+        this.offer = offer;
+        this.choices = offer.first();
     }
 
     void keepHidden() {
@@ -121,9 +121,13 @@ final class InstallerWindow {
         CheckBoxOverlay menu = checkBox(c, "Add to the Start menu", choices.startMenuShortcut(), 32, 264);
         CheckBoxOverlay everyone = checkBox(c, "Install for all users (asks for administrator permission)", choices.allUsers(), 32, 290);
         everyone.onToggle(all -> {
-            // The folder follows the choice, unless the person has typed their own.
-            String before = all ? perUserFolder : allUsersFolder();
-            if (folder.getText().strip().equalsIgnoreCase(before)) folder.setText(all ? allUsersFolder() : perUserFolder);
+            // The folder and the shortcuts follow the choice, unless the person has changed them.
+            SetupProcess.Choices before = offer.of(!all), after = offer.of(all);
+            if (folder.getText().strip().equalsIgnoreCase(before.folder())) folder.setText(after.folder());
+            if (desktop.isChecked() == before.desktopShortcut() && menu.isChecked() == before.startMenuShortcut()) {
+                desktop.setChecked(after.desktopShortcut());
+                menu.setChecked(after.startMenuShortcut());
+            }
         });
 
         button(c, "Install", 332, 322, () -> install(folder.getText(), desktop.isChecked(), menu.isChecked(), everyone.isChecked()));
@@ -170,11 +174,6 @@ final class InstallerWindow {
             // Open it wherever the dialog likes.
         }
         dialog.show();
-    }
-
-    private String allUsersFolder() {
-        String programs = System.getenv("ProgramFiles");
-        return (programs != null ? programs : "C:\\Program Files") + "\\" + info.name();
     }
 
     private void install(String folderText, boolean desktopShortcut, boolean startMenuShortcut, boolean allUsers) {

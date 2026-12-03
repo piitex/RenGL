@@ -9,6 +9,21 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SetupProcessTest {
     @Test
+    void withNothingSaidAFirstInstallIsOffered() {
+        var offer = SetupProcess.Offer.read(java.util.Map.of(), "C:\\Users\\me\\App", "C:\\Program Files\\App");
+        assertEquals(new SetupProcess.Choices("C:\\Users\\me\\App", true, true, false), offer.first());
+        assertEquals(new SetupProcess.Choices("C:\\Program Files\\App", true, true, true), offer.of(true));
+    }
+
+    @Test
+    void startsWithTheChoicesOfTheInstallTheSetupProgramFound() {
+        var offer = SetupProcess.Offer.read(java.util.Map.of("dir", "C:\\Users\\me\\App", "desktop", "1", "startmenu", "1",
+                "all-dir", "D:\\Apps\\App", "all-desktop", "0", "all-startmenu", "1", "all-users", "1"), "x", "y");
+        assertEquals(new SetupProcess.Choices("D:\\Apps\\App", false, true, true), offer.first());
+        assertEquals(new SetupProcess.Choices("C:\\Users\\me\\App", true, true, false), offer.of(false));
+    }
+
+    @Test
     void readsProgressLines() {
         assertEquals(new SetupProcess.Progress(42), SetupProcess.parse("progress=42"));
         assertEquals(new SetupProcess.Progress(100), SetupProcess.parse("progress=100 "));

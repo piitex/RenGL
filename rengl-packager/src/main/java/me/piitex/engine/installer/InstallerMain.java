@@ -12,6 +12,9 @@ import java.util.Map;
  * <pre>
  *   --setup &lt;setup.exe&gt;   the setup program itself, which holds the payload and does the installing
  *   --dir &lt;folder&gt;        the install folder to offer
+ *   --desktop 0|1         whether the desktop shortcut starts ticked, and --startmenu 0|1 the Start menu one
+ *   --all-dir &lt;folder&gt;    the same three for an install for all users: --all-dir, --all-desktop, --all-startmenu
+ *   --all-users 0|1       whether "install for all users" starts ticked
  *   --ready &lt;file&gt;        a file to create once the window is up
  * </pre>
  * and takes the exit code: 0 when the window closed (installed or cancelled), 1 when the install failed, and
@@ -33,11 +36,11 @@ public final class InstallerMain {
             Map<String, String> options = options(args);
             Path setup = options.containsKey("setup") ? Path.of(options.get("setup")) : null;
             SetupInfo info = setup == null ? SetupInfo.preview() : SetupInfo.read(setup);
-            String folder = options.getOrDefault("dir", defaultFolder(info));
+            SetupProcess.Offer offer = SetupProcess.Offer.read(options, defaultFolder(info), everyoneFolder(info));
             Path ready = options.containsKey("ready") ? Path.of(options.get("ready")) : null;
             ThemeManager.setCurrent(new DarkTheme());
             String failure = setup == null ? options.get("fail") : null;
-            window = new InstallerWindow(info, setup, folder, ready, failure);
+            window = new InstallerWindow(info, setup, offer, ready, failure);
             exit = window.run();
             if (!window.wasShown()) exit = EXIT_NO_WINDOW;
         } catch (Throwable t) {
@@ -58,5 +61,10 @@ public final class InstallerMain {
     private static String defaultFolder(SetupInfo info) {
         String local = System.getenv("LOCALAPPDATA");
         return (local != null ? local : System.getProperty("user.home")) + "\\Programs\\" + info.name();
+    }
+
+    private static String everyoneFolder(SetupInfo info) {
+        String programs = System.getenv("ProgramFiles");
+        return (programs != null ? programs : "C:\\Program Files") + "\\" + info.name();
     }
 }

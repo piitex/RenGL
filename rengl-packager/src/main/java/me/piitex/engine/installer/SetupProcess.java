@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 /**
@@ -21,6 +22,35 @@ final class SetupProcess {
 
     /** What the person chose. {@code allUsers} installs for everyone, which the setup program asks Windows for administrator rights to do. */
     record Choices(String folder, boolean desktopShortcut, boolean startMenuShortcut, boolean allUsers) {
+    }
+
+    /**
+     * What the window starts with: the choices for the current user and for everyone, and which of the two is ticked. The
+     * setup program fills them in from the installs of the app it finds.
+     */
+    record Offer(Choices forUser, Choices forEveryone, boolean allUsers) {
+        Choices of(boolean everyone) {
+            return everyone ? forEveryone : forUser;
+        }
+
+        Choices first() {
+            return of(allUsers);
+        }
+
+        /**
+         * Reads {@code --dir}, {@code --desktop}, {@code --startmenu}, the same three starting {@code --all-} and
+         * {@code --all-users} from the window's options. Whatever is missing is as for a first install.
+         */
+        static Offer read(Map<String, String> options, String userFolder, String everyoneFolder) {
+            return new Offer(
+                    new Choices(options.getOrDefault("dir", userFolder), ticked(options, "desktop"), ticked(options, "startmenu"), false),
+                    new Choices(options.getOrDefault("all-dir", everyoneFolder), ticked(options, "all-desktop"), ticked(options, "all-startmenu"), true),
+                    "1".equals(options.get("all-users")));
+        }
+
+        private static boolean ticked(Map<String, String> options, String name) {
+            return !"0".equals(options.get(name));
+        }
     }
 
     sealed interface Line {

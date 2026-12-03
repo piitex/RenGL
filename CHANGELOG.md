@@ -8,6 +8,9 @@
 - `MarkdownFormatPreset` reads tables written with pipes, and `FormattedTextOverlay` draws them as a grid: a bold header, columns aligned by the colons in the line of dashes, inline marks and links in the cells, and text that wraps when the table is wider than the page. `FormattedBlock` has a new `table` component (`TextTable`). See [Tables](docs/overlays/formatted-text-overlay.md#tables).
 - `FormattedTextOverlay.setLinkHandler(null)` now keeps links turned off after `setSource` or `setPreset`, which used to let them open in the browser again.
 - `MarkdownFormatPreset` reads checklists (`- [ ]` and `- [x]`), and `FormattedTextOverlay` gives each a check box that works: a click or Space ticks it, writes it into `getSource()` and runs `onTaskToggle`; `setTasksEditable(false)` makes them read-only. `FormattedBlock` has a new `task` component (`TaskBox`). See [Checklists](docs/overlays/formatted-text-overlay.md#checklists).
+- `rengl-packager`: the Windows setup now starts with the choices of the app already installed: its folder, "Install for all users", and the shortcuts it has. A silent upgrade without `/DESKTOP` or `/STARTMENU` keeps the shortcuts too, where it used to make both. See [Installers](docs/reference/packaging.md#installers).
+- `rengl-packager`: installing a Windows setup over an earlier version of the same app now removes the files the new version no longer has, such as the old jar, which used to stay behind even after uninstalling. A file that is in use stays on the uninstall list. See [Installers](docs/reference/packaging.md#installers).
+- `rengl-packager`: a desktop or Start menu shortcut from an earlier Windows install stays on the uninstall list when an upgrade is run with that shortcut unticked. The uninstaller used to leave it behind.
 
 ## 0.2.0
 
