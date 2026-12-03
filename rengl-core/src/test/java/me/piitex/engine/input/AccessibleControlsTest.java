@@ -38,6 +38,8 @@ class AccessibleControlsTest {
     private final List<String> heard = new ArrayList<>();
 
     AccessibleControlsTest() {
+        // The pointer is shared by the whole test run, and one another test left over a menu would highlight a row.
+        MouseTracker.setInWindow(false);
         window.addContainer(panel);
         window.setAccessibilityHost(new AccessibilityHost() {
             @Override
