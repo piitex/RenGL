@@ -124,6 +124,14 @@ public class PopupMenu {
     }
 
     /**
+     * Keeps a pointer resting over the open menu from taking it over, for a menu opened from the keyboard with nothing
+     * highlighted. {@link #highlightFirst} does this by itself.
+     */
+    void holdPointer() {
+        if (popup != null) popup.holdPointer();
+    }
+
+    /**
      * Runs whenever the menu closes, by any route (choice, outside click, Escape).
      */
     public void onClose(Runnable onClose) {

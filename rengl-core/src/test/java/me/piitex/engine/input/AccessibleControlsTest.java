@@ -537,6 +537,30 @@ class AccessibleControlsTest {
     }
 
     @Test
+    void aMenuOpenedFromTheKeyboardLeavesAPointerThatIsRestingAloneUntilItMoves() {
+        me.piitex.engine.ui.menu.MenuBarOverlay bar = menuBar(new boolean[]{false});
+        window.requestFocus(bar);
+        try {
+            MouseTracker.update(150, 46); // below the bar, where the first row of either menu appears
+            key(GLFW.GLFW_KEY_DOWN);
+            key(GLFW.GLFW_KEY_DOWN);
+            window.getPopup().update(0f);
+            assertEquals("announce Open, 2 of 5", heard.getLast());
+
+            key(GLFW.GLFW_KEY_RIGHT);
+            window.getPopup().update(0f);
+            window.getPopup().update(1f);
+            assertEquals("announce Edit menu, 1 item", heard.getLast());
+
+            MouseTracker.update(151, 46);
+            window.getPopup().update(0f);
+            assertEquals("announce Undo, 1 of 1", heard.getLast());
+        } finally {
+            MouseTracker.setInWindow(false);
+        }
+    }
+
+    @Test
     void aContextMenuSaysItOpenedWithoutANameToGoWith() {
         me.piitex.engine.ui.menu.PopupMenu menu = new me.piitex.engine.ui.menu.PopupMenu(
                 new me.piitex.engine.ui.menu.MenuItem("Copy", () -> { }),

@@ -200,7 +200,9 @@ public class MenuBarOverlay extends Overlay implements Themeable, ShortcutHandle
 
     private void moveOpenMenu(int dir) {
         if (openIndex < 0 || menus.isEmpty()) return;
-        open(Math.floorMod(openIndex + dir, menus.size()));
+        int index = Math.floorMod(openIndex + dir, menus.size());
+        open(index);
+        menus.get(index).holdPointer(); // only Left and Right get here
     }
 
 

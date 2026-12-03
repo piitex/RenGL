@@ -86,6 +86,10 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
      * True after a key press, until the mouse moves again: the keyboard highlight then wins over hover.
      */
     private boolean keyboardMode;
+    /**
+     * Where the mouse was at the last update, NaN before the first. Taken there rather than in the constructor, since a
+     * popup on a 3D screen only sees that screen's pointer while it updates.
+     */
     private double lastMouseX = Double.NaN, lastMouseY = Double.NaN;
     private int pendingPanel = -1, pendingRow = -1;
     private float pendingTime;
@@ -103,8 +107,6 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         panels.add(layout(menu.getItems(), x, y));
         syncBounds();
         opening = openingText();
-        lastMouseX = getPointerX();
-        lastMouseY = getPointerY();
 
         onMouseClick(event -> {
             if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
@@ -317,6 +319,13 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         return false;
     }
 
+    /**
+     * Leaves a resting pointer alone until it moves, as after a key press.
+     */
+    void holdPointer() {
+        keyboardMode = true;
+    }
+
     @Override
     public void onPopupKey(int key, int mods) {
         if (closed) return;
@@ -420,15 +429,22 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
             opening = null;
             say(text, true);
         }
-        if (closed || !MouseTracker.isInWindow()) return;
-
-        double mx = getPointerX(), my = getPointerY();
-        if (mx != lastMouseX || my != lastMouseY) {
-            lastMouseX = mx;
-            lastMouseY = my;
+        if (closed) return;
+        // The mouse itself, not getPointerX(): a camera moving under a menu in a world is not the mouse moving.
+        double rawX = MouseTracker.getX(), rawY = MouseTracker.getY();
+        if (Double.isNaN(lastMouseX)) {
+            lastMouseX = rawX;
+            lastMouseY = rawY;
+        }
+        if (!MouseTracker.isInWindow()) return;
+        if (rawX != lastMouseX || rawY != lastMouseY) {
+            lastMouseX = rawX;
+            lastMouseY = rawY;
             keyboardMode = false;
         }
         if (keyboardMode) return;
+
+        double mx = getPointerX(), my = getPointerY();
 
         int hitPanel = -1, hitRow = -1;
         for (int p = panels.size() - 1; p >= 0 && hitPanel < 0; p--) {
