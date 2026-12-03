@@ -102,7 +102,7 @@ class UiDocsTest {
                 String text = block.text();
                 assertFalse(text.contains("**") || text.contains("`") || text.contains("]("),
                         "markup the preset doesn't take out is left in: " + text);
-                if (block.background() == null) assertFalse(text.startsWith("|"), "tables are not supported: " + text);
+                if (block.background() == null) assertFalse(text.startsWith("|"), "a table that didn't parse: " + text);
             }
         }
     }

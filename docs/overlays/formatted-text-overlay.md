@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) › [Overlays](README.md)
 
-`me.piitex.engine.ui.overlays.FormattedTextOverlay` is **scrollable text built from headings, paragraphs, lists and code**,
+`me.piitex.engine.ui.overlays.FormattedTextOverlay` is **scrollable text built from headings, paragraphs, lists, code and tables**,
 parsed from raw marked-up source through a pluggable `TextFormatPreset`. It's the widget behind something like
 a Terms of Service screen: mixed heading sizes and body text, wrapped and scrolled.
 
@@ -33,7 +33,7 @@ The preset can be switched later with `setPreset(...)`, which parses the current
 Internally this is a [`ScrollContainer`](../containers/scroll-container.md) holding one
 [`TextFlowOverlay`](text-flow-overlay.md) per block the preset returns. Each block wraps and sizes exactly like
 a plain `TextFlowOverlay`; the overlay stacks them by hand from each block's own height plus its
-`spacingBefore`/`spacingAfter`, not through a [`Layout`](../layouts/README.md) — a Layout applies one uniform
+`spacingBefore`/`spacingAfter` (a table block gets a flow per cell, in a grid), not through a [`Layout`](../layouts/README.md) — a Layout applies one uniform
 gap to every child and has no way to give a heading more room than a paragraph.
 
 ```java
@@ -54,7 +54,12 @@ public interface TextFormatPreset {
 }
 
 public record FormattedBlock(String text, TextStyle style, float spacingBefore, float spacingAfter,
-                             float indent, String marker, Paint background, List<InlineRun> runs) {}
+                             float indent, String marker, Paint background, List<InlineRun> runs, TextTable table) {}
+
+public record TextTable(List<TextTable.Cell> header, List<List<TextTable.Cell>> rows, List<TextAlign> alignments,
+                        Paint borderColor, Paint headerBackground) {
+    public record Cell(String text, List<InlineRun> runs) {}
+}
 
 public record InlineRun(int start, int end, boolean bold, boolean italic, boolean code, String href) {}
 
@@ -70,7 +75,9 @@ of that through its `runs`.
 
 A block can also be a **list item**: its `marker` (a bullet, or `1.`) is drawn at `indent`, and the text lines up beside it,
 so a long item wraps under its own text and not under the bullet. A block with a `background` is a **code block**: the
-paint is drawn behind it with a little padding round the text, and the line breaks in its text are kept. A preset that
+paint is drawn behind it with a little padding round the text, and the line breaks in its text are kept. A block with a
+`table` is drawn as a grid of those cells; its `text` holds the same cells as plain lines, for code that only reads text.
+A preset that
 makes plain paragraphs only uses the four-argument constructor, `new FormattedBlock(text, style, before, after)`.
 
 An `InlineRun` marks `[start, end)` of the block's text: `bold` and `italic` are synthesized like `TextStyle`'s, `code` draws
@@ -92,6 +99,7 @@ The part of Markdown that documentation needs:
 - Fenced code between lines of three backticks. Line breaks and spacing are kept, and the block is drawn on a faint
   background (`setCodeBackground`, or null for none) in the code style (`setCodeStyle`).
 - A line of three or more `-`, `*` or `_` ends the paragraph before it and draws nothing.
+- [Tables](#tables) written with pipes.
 
 Inline marks style the text inside a block:
 
@@ -105,7 +113,7 @@ Inline marks style the text inside a block:
 | `\*` | the mark as a plain character |
 
 A mark that never closes stays as written, as do asterisks with spaces round them (`2 * 3 * 4`) and underscores inside a
-word (`snake_case`). Tables, quotes and pictures read as paragraphs.
+word (`snake_case`). Quotes and pictures read as paragraphs.
 
 A click on a link goes to `setLinkHandler(Consumer<String>)`. The default opens the address through
 [`Browser.open`](../reference/browser.md), which only takes web and mail addresses; pass a handler to route links
@@ -133,6 +141,25 @@ doc.setSource("""
         ```
         """);
 ```
+
+#### Tables
+
+```markdown
+| System | File | Size |
+|---|:---:|---:|
+| Windows (x64) | `app-setup.exe` | 62 MB |
+| Linux x64 | `app.deb` / `app.rpm` | 58 MB |
+```
+
+The line of dashes under the header is what makes it a table, and it needs as many cells as the header. A colon on its
+left, both sides or right aligns that column left, center or right. The pipes at either end of a line are optional, a
+pipe inside a cell is written `\|`, a short row is filled out with empty cells and a long one is cut. The table ends at
+a blank line, a line without a pipe, or a heading, list or code fence.
+
+Cells take the inline marks above, links included, and the header is bold. Each column is as wide as its longest text.
+When that is wider than the page the text wraps inside the cells, and a word too long for its column is broken, so a
+table never scrolls sideways. The lines and the header's fill are set with `setTableBorderColor` and
+`setTableHeaderBackground` (null for none).
 
 ### BracketFormatPreset
 
@@ -166,7 +193,7 @@ preset.setHeadingStyle(2, TextStyle.of(18f)); // non-bold h2
 preset.setBodyStyle(new TextStyle(15f, false, true, null)); // italic body
 preset.setHeadingSpacingBefore(24f);
 preset.setHeadingSpacingAfter(8f);
-preset.setParagraphSpacing(12f); // also above and below a list or a code block
+preset.setParagraphSpacing(12f); // also above and below a list, a code block or a table
 preset.setListItemSpacing(3f);
 ```
 
@@ -208,8 +235,9 @@ bold font, but works with any typeface. See [TextOverlay](text-overlay.md#weight
 
 ## Gotchas
 
-- One `TextFlowOverlay` per block means block count matters for a very long document; a multi-thousand-block
-  document was not a design target.
+- One `TextFlowOverlay` per block, and per table cell, means their count matters for a very long document; a
+  multi-thousand-block document, or a table of many hundreds of rows, was not a design target. For large data use a
+  [`TableView`](../containers/table-view.md).
 - `setWidth(...)` and `setHeight(...)` wrap every block again, which costs a pass over the text but no parsing. A
   very long document resized every frame still pays for that pass.
 - Bold, italic and code inside a block use the synthesized bold and slant, so they look a little rougher than a real

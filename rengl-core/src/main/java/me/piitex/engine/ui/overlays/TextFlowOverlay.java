@@ -457,6 +457,35 @@ public class TextFlowOverlay extends TextOverlay implements Scrollable, Draggabl
     }
 
     /**
+     * How wide the text is with no wrapping but at its own line breaks, runs included, without the padding.
+     */
+    float unwrappedWidth() {
+        return widestPiece("\n");
+    }
+
+    /**
+     * The width of the widest word, which is as narrow as the box gets without breaking one, without the padding.
+     */
+    float widestWordWidth() {
+        return widestPiece("\n ");
+    }
+
+    private float widestPiece(String breaks) {
+        String text = getText();
+        if (text == null) return 0f;
+        boolean styled = flags.length == text.length() && hasStyle();
+        float widest = 0f;
+        for (int start = 0, i = 0; i <= text.length(); i++) {
+            if (i < text.length() && breaks.indexOf(text.charAt(i)) < 0) continue;
+            if (i > start) {
+                widest = Math.max(widest, styled ? spanWidth(text, start, i) : TextShaping.width(getOrBuildFont(), text.substring(start, i)));
+            }
+            start = i + 1;
+        }
+        return widest;
+    }
+
+    /**
      * The font for a combination of BOLD, ITALIC and CODE: the overlay's own for none, else one made from it.
      */
     private Font fontFor(int flag) {

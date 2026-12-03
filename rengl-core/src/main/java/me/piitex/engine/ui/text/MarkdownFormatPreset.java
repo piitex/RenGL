@@ -22,11 +22,14 @@ import java.util.regex.Pattern;
  *   <li>Fenced code blocks, between lines of three backticks. Their line breaks and spacing are kept, and they are drawn
  *   on a background.</li>
  *   <li>A line of three or more {@code -}, {@code *} or {@code _} ends the paragraph before it and draws nothing.</li>
+ *   <li>Tables written with pipes: a header line, a line of dashes under it such as {@code |---|:---:|---:|}, whose
+ *   colons align a column left, center or right, and then a line per row, up to a blank line or a line without a pipe.
+ *   A pipe inside a cell is written {@code \|}. They come out as blocks with a {@link TextTable}.</li>
  * </ul>
  * Inline marks style the text inside a block: {@code **bold**}, {@code *italic*} (or the {@code __} and {@code _}
  * spellings), {@code ***both***}, {@code `code`} in the monospace font, and {@code [text](address)} as a link that
  * opens on a click. They come out as {@link InlineRun}s on the block, drawn on top of the block's own
- * {@link TextStyle}; a backslash takes a mark literally, and one that never closes stays as written. Tables, quotes and
+ * {@link TextStyle}; a backslash takes a mark literally, and one that never closes stays as written. Quotes and
  * pictures are not understood and read as paragraphs.
  * <p>
  * Default sizes follow roughly the scale browsers use for h1..h6 against a 14pt body:
@@ -41,11 +44,14 @@ public class MarkdownFormatPreset implements TextFormatPreset {
     private static final Pattern BULLET = Pattern.compile("^(\\s*)[-*+] +(.*\\S.*)$");
     private static final Pattern NUMBERED = Pattern.compile("^(\\s*)(\\d{1,4})[.)] +(.*\\S.*)$");
     private static final Pattern RULE = Pattern.compile("^\\s*([-*_])(\\s*\\1){2,}\\s*$");
+    private static final Pattern DELIMITER_CELL = Pattern.compile("^:?-+:?$");
 
     private final Map<Integer, TextStyle> headingStyles = new HashMap<>();
     private TextStyle bodyStyle = TextStyle.of(14f);
     private TextStyle codeStyle = TextStyle.of(13f);
     private Paint codeBackground = new Color(0.5f, 0.5f, 0.5f, 0.18f);
+    private Paint tableBorderColor = new Color(0.5f, 0.5f, 0.5f, 0.5f);
+    private Paint tableHeaderBackground = new Color(0.5f, 0.5f, 0.5f, 0.18f);
     private float headingSpacingBefore = 20f;
     private float headingSpacingAfter = 6f;
     private float paragraphSpacing = 10f;
@@ -66,7 +72,8 @@ public class MarkdownFormatPreset implements TextFormatPreset {
     }
 
     /**
-     * Overrides the style used for plain paragraph text and list items. 14pt, non-bold, non-italic, inherited color by default.
+     * Overrides the style used for plain paragraph text, list items and table cells (a table's header is bold on top of it).
+     * 14pt, non-bold, non-italic, inherited color by default.
      */
     public void setBodyStyle(TextStyle style) {
         this.bodyStyle = style;
@@ -87,6 +94,20 @@ public class MarkdownFormatPreset implements TextFormatPreset {
     }
 
     /**
+     * The color of the lines round a table's cells, or null for none. A grey that suits a light or a dark page by default.
+     */
+    public void setTableBorderColor(Paint color) {
+        this.tableBorderColor = color;
+    }
+
+    /**
+     * What a table's header row is drawn on, or null for none. A faint grey by default.
+     */
+    public void setTableHeaderBackground(Paint background) {
+        this.tableHeaderBackground = background;
+    }
+
+    /**
      * Extra gap above every heading (skipped for a heading that opens the document).
      */
     public void setHeadingSpacingBefore(float spacing) {
@@ -101,7 +122,7 @@ public class MarkdownFormatPreset implements TextFormatPreset {
     }
 
     /**
-     * Gap between two consecutive plain paragraphs, and above and below a list or a code block.
+     * Gap between two consecutive plain paragraphs, and above and below a list, a code block or a table.
      */
     public void setParagraphSpacing(float spacing) {
         this.paragraphSpacing = spacing;
@@ -123,8 +144,9 @@ public class MarkdownFormatPreset implements TextFormatPreset {
         boolean fenced = false;
         List<String> code = new ArrayList<>();
 
-        for (String rawLine : source.split("\r?\n", -1)) {
-            String line = rawLine.stripTrailing();
+        String[] lines = source.split("\r?\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i].stripTrailing();
 
             if (line.strip().startsWith("```")) {
                 if (fenced) {
@@ -159,7 +181,15 @@ public class MarkdownFormatPreset implements TextFormatPreset {
 
             Matcher bullet = BULLET.matcher(line);
             Matcher numbered = NUMBERED.matcher(line);
-            if (bullet.matches()) {
+            List<TextAlign> alignments = i + 1 < lines.length && !bullet.matches() && !numbered.matches()
+                    ? delimiterRow(line, lines[i + 1]) : null;
+            if (alignments != null) {
+                List<List<String>> rows = new ArrayList<>();
+                rows.add(cells(line));
+                for (i += 2; i < lines.length && continuesTable(lines[i]); i++) rows.add(cells(lines[i]));
+                i--;
+                parse.addTable(rows, alignments);
+            } else if (bullet.matches()) {
                 parse.startItem("•", bullet.group(1), bullet.group(2));
             } else if (numbered.matches()) {
                 parse.startItem(numbered.group(2) + ".", numbered.group(1), numbered.group(3));
@@ -229,10 +259,75 @@ public class MarkdownFormatPreset implements TextFormatPreset {
             afterList = false;
         }
 
+        /** Adds a table from the raw text of its cells; the first row is the header. */
+        void addTable(List<List<String>> raw, List<TextAlign> alignments) {
+            flushAll();
+            List<List<TextTable.Cell>> rows = new ArrayList<>();
+            List<String> plain = new ArrayList<>();
+            for (List<String> source : raw) {
+                List<TextTable.Cell> row = new ArrayList<>();
+                for (int column = 0; column < alignments.size(); column++) { // short rows are filled out, long ones cut
+                    MarkdownInline.Parsed text = MarkdownInline.parse(column < source.size() ? source.get(column) : "");
+                    row.add(new TextTable.Cell(text.text(), text.runs()));
+                }
+                rows.add(row);
+                plain.add(String.join(" | ", row.stream().map(TextTable.Cell::text).toList()));
+            }
+            TextTable table = new TextTable(rows.getFirst(), rows.subList(1, rows.size()), alignments, tableBorderColor, tableHeaderBackground);
+            add(new FormattedBlock(String.join("\n", plain), bodyStyle, blocks.isEmpty() ? 0f : paragraphSpacing, 0f, 0f, "", null,
+                    List.of(), table));
+            afterList = false;
+        }
+
         void flushAll() {
             flushParagraph();
             flushItem();
         }
+    }
+
+    /**
+     * The column alignments when {@code delimiter} is the line of dashes under the table header {@code header}, or null
+     * when the two don't start a table. Both need a pipe, and as many cells as each other.
+     */
+    private static List<TextAlign> delimiterRow(String header, String delimiter) {
+        if (header.indexOf('|') < 0 || delimiter.indexOf('|') < 0) return null;
+        List<TextAlign> alignments = new ArrayList<>();
+        for (String cell : cells(delimiter)) {
+            if (!DELIMITER_CELL.matcher(cell).matches()) return null;
+            boolean left = cell.startsWith(":"), right = cell.endsWith(":");
+            alignments.add(right ? left ? TextAlign.CENTER : TextAlign.RIGHT : TextAlign.LEFT);
+        }
+        return alignments.size() == cells(header).size() ? alignments : null;
+    }
+
+    private static boolean continuesTable(String line) {
+        String stripped = line.strip();
+        return stripped.indexOf('|') >= 0 && !stripped.startsWith("```") && headingLevel(stripped) == 0
+                && !BULLET.matcher(stripped).matches() && !NUMBERED.matcher(stripped).matches();
+    }
+
+    /**
+     * A table line cut at its pipes, without the ones at either end. {@code \|} is a pipe within a cell, in code too.
+     */
+    private static List<String> cells(String line) {
+        String row = line.strip();
+        List<String> cells = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        for (int i = row.startsWith("|") ? 1 : 0; i < row.length(); i++) {
+            char c = row.charAt(i);
+            if (c == '\\' && i + 1 < row.length()) {
+                if (row.charAt(i + 1) != '|') cell.append(c); // other escapes are for the inline parser
+                cell.append(row.charAt(++i));
+            } else if (c == '|') {
+                cells.add(cell.toString().strip());
+                cell.setLength(0);
+                if (i == row.length() - 1) return cells;
+            } else {
+                cell.append(c);
+            }
+        }
+        cells.add(cell.toString().strip());
+        return cells;
     }
 
     /**

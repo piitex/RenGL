@@ -17,7 +17,8 @@ import java.util.List;
  * <p>
  * A block can also be a list item, with a {@code marker} in front of its text that the
  * text lines up beside, and a code block, which has a {@code background}. A line break
- * in a block's text is kept, which is what a code block needs.
+ * in a block's text is kept, which is what a code block needs. A table block carries its cells in {@code table}, and its
+ * {@code text} holds the same cells as plain lines for a consumer that draws text only.
  *
  * @param text          the block's plain text, already stripped of markup
  * @param style         the size/weight/slant/color to draw the whole block in
@@ -27,10 +28,19 @@ import java.util.List;
  * @param marker        what is drawn in front of the text, such as a bullet or "1.", or empty for none
  * @param background    a fill drawn behind the block with a little padding round its text, or null for none
  * @param runs          inline emphasis, code and links within {@code text}; empty for none
+ * @param table         the cells of a table block, drawn as a grid in place of {@code text}, or null for any other block
  */
 @GeneratedFragments(prompter = "piitex", model = "Claude Sonnet 5.5", reviewed = false)
 public record FormattedBlock(String text, TextStyle style, float spacingBefore, float spacingAfter, float indent,
-                             String marker, Paint background, List<InlineRun> runs) {
+                             String marker, Paint background, List<InlineRun> runs, TextTable table) {
+    /**
+     * A block that is not a table.
+     */
+    public FormattedBlock(String text, TextStyle style, float spacingBefore, float spacingAfter, float indent,
+                          String marker, Paint background, List<InlineRun> runs) {
+        this(text, style, spacingBefore, spacingAfter, indent, marker, background, runs, null);
+    }
+
     /**
      * A block with no inline runs.
      */

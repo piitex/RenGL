@@ -26,6 +26,8 @@ import java.util.Objects;
  * {@link me.piitex.engine.ui.layout.Layout}: a Layout re-runs its own uniform-spacing
  * formula every frame and has no way to give a heading a bigger gap than a paragraph.
  * <p>
+ * A table block is drawn as a grid instead, with a TextFlowOverlay per cell.
+ * <p>
  * {@link #setSource} and {@link #setPreset} parse the source and build every block. Changing the width or height
  * afterwards only wraps the blocks again, without parsing, so resizing the overlay is cheap enough to do while the
  * user drags. Links in the text open through {@link #setLinkHandler}.
@@ -37,8 +39,11 @@ public class FormattedTextOverlay extends ScrollContainer {
     private java.util.function.Consumer<String> linkHandler;
     private boolean built; // the first layout waits for the fields below the constructor's call to setWidth
 
-    /** A block with the elements drawn for it. */
-    private record Entry(FormattedBlock block, TextOverlay marker, TextFlowOverlay flow) {
+    /** A block with the elements drawn for it: a flow of text, or for a table its grid. */
+    private record Entry(FormattedBlock block, TextOverlay marker, TextFlowOverlay flow, TextTableGrid grid) {
+        List<TextFlowOverlay> flows() {
+            return grid != null ? grid.cells() : List.of(flow);
+        }
     }
 
     public FormattedTextOverlay(double width, double height, TextFormatPreset preset) {
@@ -83,7 +88,9 @@ public class FormattedTextOverlay extends ScrollContainer {
      */
     public void setLinkHandler(java.util.function.Consumer<String> handler) {
         this.linkHandler = handler;
-        for (Entry entry : entries) entry.flow().setLinkHandler(handler == null ? address -> { } : handler);
+        for (Entry entry : entries) {
+            for (TextFlowOverlay flow : entry.flows()) flow.setLinkHandler(handler == null ? address -> { } : handler);
+        }
     }
 
     /**
@@ -108,8 +115,11 @@ public class FormattedTextOverlay extends ScrollContainer {
 
     private void rebuild() {
         for (Entry entry : entries) {
-            removeElement(entry.flow());
-            entry.flow().dispose();
+            for (TextFlowOverlay flow : entry.flows()) {
+                removeElement(flow);
+                flow.dispose();
+            }
+            if (entry.grid() != null) removeElement(entry.grid());
             if (entry.marker() != null) {
                 removeElement(entry.marker());
                 entry.marker().dispose();
@@ -120,6 +130,17 @@ public class FormattedTextOverlay extends ScrollContainer {
         for (FormattedBlock block : preset.parse(source)) {
             TextStyle style = block.style();
             Paint color = style.color() != null ? style.color() : Color.BLACK;
+
+            if (block.table() != null) {
+                TextTableGrid grid = new TextTableGrid(block.table(), style);
+                addElement(grid); // behind its cells
+                for (TextFlowOverlay cell : grid.cells()) {
+                    if (linkHandler != null) cell.setLinkHandler(linkHandler);
+                    addElement(cell);
+                }
+                entries.add(new Entry(block, null, null, grid));
+                continue;
+            }
 
             TextOverlay marker = null;
             if (!block.marker().isEmpty()) {
@@ -141,7 +162,7 @@ public class FormattedTextOverlay extends ScrollContainer {
             if (!block.runs().isEmpty()) flow.setRuns(block.runs());
             if (linkHandler != null) flow.setLinkHandler(linkHandler);
             addElement(flow);
-            entries.add(new Entry(block, marker, flow));
+            entries.add(new Entry(block, marker, flow, null));
         }
 
         relayout();
@@ -168,6 +189,10 @@ public class FormattedTextOverlay extends ScrollContainer {
             cursorY += block.spacingBefore();
 
             double left = block.indent();
+            if (entry.grid() != null) {
+                cursorY += entry.grid().layout(left, cursorY, Math.max(1, width - left)) + block.spacingAfter();
+                continue;
+            }
             if (entry.marker() != null) {
                 entry.marker().setPosition(left, cursorY);
                 left += Math.max(block.style().fontSize() * 1.2, entry.marker().getWidth() + 6);

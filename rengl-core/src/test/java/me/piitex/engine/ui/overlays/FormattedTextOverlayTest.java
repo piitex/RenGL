@@ -135,6 +135,68 @@ class FormattedTextOverlayTest {
         assertNull(text.hrefAt(here + 3, text.getY() + 300), "nor is below the text");
     }
 
+    private static final String TABLE = """
+            | System | File |
+            |---|--:|
+            | Windows (x64) | `cca-1.1-windows-x64-setup.exe` |
+            | Linux arm64 | [`cca-1.1-linux-arm64.deb`](https://example.com/deb) / `cca-1.1-linux-arm64.rpm` |
+
+            after""";
+
+    @Test
+    void aTableIsAGridOfCellsLinedUpInRowsAndColumns() {
+        FormattedTextOverlay overlay = new FormattedTextOverlay(700, 300, new MarkdownFormatPreset());
+        overlay.setSource(TABLE);
+        TextTableGrid grid = of(overlay, TextTableGrid.class).getFirst();
+        List<TextFlowOverlay> cells = grid.cells();
+        assertEquals(6, cells.size());
+        assertTrue(cells.get(0).isBold(), "the header is bold");
+        assertFalse(cells.get(2).isBold());
+        assertEquals(cells.get(0).getX(), cells.get(4).getX(), "a column shares its left edge");
+        assertEquals(cells.get(1).getWidth(), cells.get(5).getWidth());
+        assertEquals(cells.get(0).getX() + cells.get(0).getWidth(), cells.get(1).getX(), 0.01);
+        assertEquals(cells.get(2).getY(), cells.get(3).getY(), "and a row its top");
+        assertTrue(cells.get(4).getY() > cells.get(2).getY() + cells.get(2).getHeight() - 1);
+        assertTrue(grid.getWidth() < 700, "no wider than its text needs");
+        assertEquals(cells.get(2).getHeight(), cells.get(0).getHeight(), 1, "nothing wraps with room to spare");
+        TextFlowOverlay after = of(overlay, TextFlowOverlay.class).getLast();
+        assertEquals("after", after.getText());
+        assertTrue(after.getY() >= grid.getY() + grid.getHeight(), "the next block is under the table");
+    }
+
+    @Test
+    void aTableTooWideForThePageWrapsInsideItsCells() {
+        FormattedTextOverlay overlay = new FormattedTextOverlay(700, 300, new MarkdownFormatPreset());
+        overlay.setSource(TABLE);
+        TextTableGrid grid = of(overlay, TextTableGrid.class).getFirst();
+        double height = grid.getHeight(), width = grid.getWidth();
+        for (double narrow : new double[]{360, 150, 40}) {
+            overlay.setWidth(narrow);
+            assertTrue(grid.getWidth() <= narrow, "fits " + narrow);
+            assertTrue(grid.getHeight() > height, "by getting taller");
+            for (TextFlowOverlay cell : grid.cells()) assertTrue(cell.getX() + cell.getWidth() <= narrow);
+        }
+        overlay.setWidth(700);
+        assertEquals(width, grid.getWidth(), 0.01);
+        assertEquals(height, grid.getHeight(), 0.01);
+    }
+
+    @Test
+    void linksInATableOpenAndBuildingAgainTakesTheTableAway() {
+        FormattedTextOverlay overlay = new FormattedTextOverlay(700, 300, new MarkdownFormatPreset());
+        List<String> opened = new ArrayList<>();
+        overlay.setLinkHandler(opened::add);
+        overlay.setSource(TABLE);
+        TextFlowOverlay linked = of(overlay, TextTableGrid.class).getFirst().cells().get(5);
+        assertNotNull(linked.getMouseClickListenerConsumer());
+        assertEquals("https://example.com/deb", linked.hrefAt(linked.getX() + linked.getPadding() + 3, linked.getY() + linked.getPadding() + 3));
+        int first = overlay.getElements().size();
+        overlay.setSource(TABLE);
+        assertEquals(first, overlay.getElements().size());
+        overlay.setSource("");
+        assertTrue(overlay.getElements().values().stream().noneMatch(e -> e instanceof TextOverlay || e instanceof TextTableGrid));
+    }
+
     @Test
     void aBlockWithNoLinkDoesNotTakeClicks() {
         FormattedTextOverlay overlay = make("a **bold** word");

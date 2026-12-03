@@ -88,6 +88,67 @@ class MarkdownFormatPresetTest {
     }
 
     @Test
+    void aTableBecomesOneBlockOfCells() {
+        List<FormattedBlock> blocks = parse("""
+                Before
+                | System | File |
+                |---|---|
+                | Windows (x64) | `setup.exe` |
+                | Linux x64 | `a.deb` / `a.rpm` |
+
+                After""");
+        assertEquals(3, blocks.size());
+        TextTable table = blocks.get(1).table();
+        assertEquals(List.of("System", "File"), table.header().stream().map(TextTable.Cell::text).toList());
+        assertEquals(2, table.rows().size());
+        assertEquals("a.deb / a.rpm", table.rows().get(1).get(1).text());
+        assertEquals(2, table.rows().get(1).get(1).runs().size());
+        assertTrue(table.rows().get(1).get(1).runs().getFirst().code());
+        assertEquals("System | File\nWindows (x64) | setup.exe\nLinux x64 | a.deb / a.rpm", blocks.get(1).text());
+        assertEquals("After", blocks.get(2).text());
+        assertNull(blocks.get(0).table());
+    }
+
+    @Test
+    void theColonsAlignTheColumnsAndTheOuterPipesAreOptional() {
+        TextTable table = parse("a | b | c | d\n:-- | :-: | --: | -\n1 | 2 | 3 | 4").getFirst().table();
+        assertEquals(List.of(TextAlign.LEFT, TextAlign.CENTER, TextAlign.RIGHT, TextAlign.LEFT), table.alignments());
+        assertEquals("4", table.rows().getFirst().get(3).text());
+    }
+
+    @Test
+    void rowsAreCutOrFilledToTheHeadersWidth() {
+        TextTable table = parse("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |\n||x|").getFirst().table();
+        assertEquals(List.of("1", ""), table.rows().get(0).stream().map(TextTable.Cell::text).toList());
+        assertEquals(List.of("1", "2"), table.rows().get(1).stream().map(TextTable.Cell::text).toList());
+        assertEquals(List.of("", "x"), table.rows().get(2).stream().map(TextTable.Cell::text).toList());
+    }
+
+    @Test
+    void anEscapedPipeStaysInItsCell() {
+        TextTable table = parse("| a \\| b | `x\\|y` | \\*z\\* |\n|-|-|-|").getFirst().table();
+        assertEquals(List.of("a | b", "x|y", "*z*"), table.header().stream().map(TextTable.Cell::text).toList());
+        assertTrue(table.rows().isEmpty());
+    }
+
+    @Test
+    void aTableEndsAtALineWithoutAPipeOrAnotherBlock() {
+        List<FormattedBlock> blocks = parse("|a|\n|-|\n|1|\ntext\n\n|a|\n|-|\n- item | x\n\n|a|\n|-|\n# Title | y");
+        assertEquals(6, blocks.size());
+        assertEquals("text", blocks.get(1).text());
+        assertEquals("•", blocks.get(3).marker());
+        assertEquals("Title | y", blocks.get(5).text());
+    }
+
+    @Test
+    void pipesWithoutTheLineOfDashesAreAParagraph() {
+        assertNull(parse("| a | b |\n| 1 | 2 |").getFirst().table());
+        assertNull(parse("| a | b |\n|---|").getFirst().table(), "not as many columns");
+        assertNull(parse("a | b\n---").getFirst().table(), "that is a rule");
+        assertNull(parse("```\n|a|\n|-|\n```").getFirst().table(), "code is left alone");
+    }
+
+    @Test
     void nothingGivesNothing() {
         assertTrue(parse("").isEmpty());
         assertTrue(parse(null).isEmpty());

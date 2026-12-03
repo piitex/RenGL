@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `MarkdownFormatPreset` reads tables written with pipes, and `FormattedTextOverlay` draws them as a grid: a bold header, columns aligned by the colons in the line of dashes, inline marks and links in the cells, and text that wraps when the table is wider than the page. `FormattedBlock` has a new `table` component (`TextTable`). See [Tables](docs/overlays/formatted-text-overlay.md#tables).
+
 ## 0.2.0
 
 - RenGL is now open source under the Apache License, Version 2.0, replacing the RenGL Open-Source-Game License 1.0. Closed-source and commercial use are allowed. 0.1.1 and earlier stay under the license they were released with. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
