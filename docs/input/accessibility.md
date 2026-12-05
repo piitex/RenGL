@@ -127,13 +127,10 @@ accessibility API would be another.
 - **A connection to screen readers on macOS and Linux.** NSAccessibility and AT-SPI, or AccessKit to cover all three.
   The tree and the host interface above are what it would be built on. Until then, someone who uses VoiceOver or Orca
   hears nothing from a RenGL window unless speech is turned on. On Windows the connection exists but was checked with
-  UI Automation client code, not with the screen readers themselves, and it does not describe the rows of lists, trees
-  and tables yet.
-- **Controls that are not reachable by keyboard yet.** The accessible roles and names cover text, buttons, links, check
-  boxes, radio buttons, switches, sliders, text fields and areas, drop-downs, combo boxes, spinners, progress bars and
-  images. The containers that hold lists (`ListBox`, `TreeView`, `TableView`, `TabContainer`, `AccordionContainer`) already
-  take the keyboard, but do not yet describe their rows, tabs or sections to the tree. Knobs, range sliders, color and
-  date pickers and the game widgets are reachable but unnamed.
+  UI Automation client code, not with the screen readers themselves, and the rows of lists, trees and tables are not
+  separate elements to it yet.
+- **Rows as separate elements.** `ListBox`, `TreeView`, `TableView`, `TabContainer` and `AccordionContainer` say the
+  current row, tab or section as their value, but do not put each one in the tree.
 - **Typing is not echoed**, and moving the caret in a text field is not read.
 - **A gamepad's D-pad** does not move between controls (the bumpers do).
 - **macOS and Linux speech** was written from the tools' documentation and has not been run. Windows was.
