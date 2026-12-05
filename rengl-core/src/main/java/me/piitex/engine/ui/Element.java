@@ -980,6 +980,11 @@ public class Element {
     public void render(Renderer renderer) {
         if (!enabled) return;
 
+        BoxShadow shadow = styling.getShadow();
+        if (shadow != null) {
+            renderer.drawShadow((float) x, (float) y, (float) width, (float) height, styling.getCornerRadius(), shadow);
+        }
+
         // 1. Draw the background fill
         Paint activePaint = AnimatedPaint.resolve(hovered ? styling.getHoverColor() : styling.getBackgroundColor());
 
@@ -1164,7 +1169,8 @@ public class Element {
                 renderer.pushScale(scale, pivotX, pivotY);
             }
             if (shown < 1f) {
-                renderer.pushOpacityLayer((float) x, (float) y, (float) width, (float) height, shown);
+                float reach = styling.getShadow() == null ? 0f : styling.getShadow().reach(); // the layer holds the shadow too
+                renderer.pushOpacityLayer((float) x - reach, (float) y - reach, (float) width + 2 * reach, (float) height + 2 * reach, shown);
                 renderWithEffect(renderer);
                 renderer.popOpacityLayer();
             } else {

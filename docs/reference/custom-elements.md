@@ -54,6 +54,7 @@ All coordinates are logical points, top-left origin.
 | `drawQuad(x, y, w, h, Color, cornerRadius)` | Filled (rounded) rectangle |
 | `drawBorder(x, y, w, h, Color, thickness, cornerRadius)` | Stroked outline |
 | `drawLine(x0, y0, x1, y1, Color, thickness)` | Line segment |
+| `drawShadow(x, y, w, h, cornerRadius, blur, offsetY, Color)` / `drawShadow(x, y, w, h, cornerRadius, BoxShadow)` | The [soft shadow](../styling/styling.md#shadows) of a box; draw it before the box. The inside of the box is left unshaded |
 | `drawPolyline(float[] points, pointCount, Color, thickness)` | Connected open line through packed `x0, y0, x1, y1, ...` points, with round joins and caps (no notches or doubled alpha at the joints). A `Paint` overload runs a gradient along the line's length |
 | `drawCircle(x, y, radius, Color)` | Filled circle centered at (x, y) |
 | `drawPolygon(float[] points, pointCount, Color)` | Filled shape through packed `x0, y0, x1, y1, ...` points, closed back to the first. Concave shapes work, and one that crosses itself (a star in one stroke) is filled solid |

@@ -4,6 +4,7 @@ import me.piitex.engine.ui.color.AnimatedPaint;
 import me.piitex.engine.gl.renderer.metal.MetalSkikoRenderer;
 import me.piitex.engine.graphics.ShaderEffect;
 import me.piitex.engine.math.Polygon;
+import me.piitex.engine.ui.color.BoxShadow;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.color.LinearGradient;
 import me.piitex.engine.ui.color.Paint;
@@ -97,6 +98,39 @@ public interface Renderer {
      * {@link #drawQuad}. A null {@code color} or a {@code thickness <= 0} is a no-op.
      */
     void drawBorder(float x, float y, float width, float height, Color color, float thickness, float cornerRadius);
+
+    /**
+     * Draws the soft shadow of a box with its top-left corner at (x, y): the box's own shape, moved {@code offsetY}
+     * down and blurred over {@code blur} points. Draw it before the box. The Skia renderers leave the inside of the box
+     * itself unshaded, so a see-through panel is not darkened by its own shadow. A null or fully transparent
+     * {@code color}, or an empty box, is a no-op.
+     * <p>
+     * The default implementation stacks faint rounded quads of growing size, so a custom Renderer keeps working without
+     * overriding this.
+     */
+    default void drawShadow(float x, float y, float width, float height, float cornerRadius, float blur, float offsetY, Color color) {
+        if (color == null || color.getA() <= 0f || width <= 0f || height <= 0f) return;
+        if (blur <= 0f) {
+            drawQuad(x, y + offsetY, width, height, color, cornerRadius);
+            return;
+        }
+        int layers = Math.clamp(Math.round(blur / 2f), 3, 12);
+        float alpha = 1f - (float) Math.pow(1f - color.getA(), 1.0 / layers);
+        Color layer = new Color(color.getR(), color.getG(), color.getB(), alpha);
+        for (int i = 0; i < layers; i++) {
+            float grow = blur * (0.5f - (i + 0.5f) / layers);
+            if (width + 2 * grow <= 0f || height + 2 * grow <= 0f) continue;
+            drawQuad(x - grow, y + offsetY - grow, width + 2 * grow, height + 2 * grow, layer, Math.max(0f, cornerRadius + grow));
+        }
+    }
+
+    /**
+     * As {@link #drawShadow(float, float, float, float, float, float, float, Color)} with a {@link BoxShadow}. A null
+     * shadow is a no-op.
+     */
+    default void drawShadow(float x, float y, float width, float height, float cornerRadius, BoxShadow shadow) {
+        if (shadow != null) drawShadow(x, y, width, height, cornerRadius, shadow.blur(), shadow.offsetY(), shadow.color());
+    }
 
     /**
      * Draws a solid-color line segment from (x0, y0) to (x1, y1) at {@code thickness}

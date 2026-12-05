@@ -168,6 +168,62 @@ public interface Theme {
     float getBorderThickness();
 
     /**
+     * The color of the soft shadow under menus, dropdown lists, tooltips and toasts; its alpha is how dark it is. A
+     * fully transparent color turns the shadows off. See {@link me.piitex.engine.ui.color.BoxShadow}.
+     */
+    default Color getShadowColor() {
+        return me.piitex.engine.ui.color.BoxShadow.SOFT.color();
+    }
+
+    /**
+     * How far that shadow's edge is softened, in points.
+     */
+    default float getShadowBlur() {
+        return me.piitex.engine.ui.color.BoxShadow.SOFT.blur();
+    }
+
+    /**
+     * How far below its box that shadow falls, in points.
+     */
+    default float getShadowOffsetY() {
+        return me.piitex.engine.ui.color.BoxShadow.SOFT.offsetY();
+    }
+
+    /**
+     * The corner radius of floating menus and dropdown lists. A theme that doesn't say gets 12, or 0 if its
+     * {@link #getCornerRadius()} is 0.
+     */
+    default float getPopupCornerRadius() {
+        return getCornerRadius() <= 0f ? 0f : 12f;
+    }
+
+    /**
+     * The corner radius of tooltips. A theme that doesn't say gets 8, or 0 if its {@link #getCornerRadius()} is 0.
+     */
+    default float getTooltipCornerRadius() {
+        return getCornerRadius() <= 0f ? 0f : 8f;
+    }
+
+    /**
+     * How long menus and dropdown lists take to fade in, in seconds. 0 makes them, and tooltips, appear at once, for an
+     * app that offers reduced motion.
+     */
+    default float getPopupFadeSeconds() {
+        return 0.12f;
+    }
+
+    /**
+     * The color of something that deletes or can't be undone, such as a
+     * {@link me.piitex.engine.ui.menu.MenuItem#setDestructive destructive menu item}. A theme that doesn't say gets a
+     * red that reads on its field background.
+     */
+    default Color getDestructive() {
+        Color on = getFieldBackground();
+        boolean dark = 0.299f * on.getR() + 0.587f * on.getG() + 0.114f * on.getB() < 0.5f;
+        return dark ? new Color(1f, 0.45f, 0.45f, 1f) : new Color(0.80f, 0.13f, 0.13f, 1f);
+    }
+
+    /**
      * Fill of the bubble {@link me.piitex.engine.ui.Element#getTooltip()} shows.
      */
     Paint getTooltipBackground();

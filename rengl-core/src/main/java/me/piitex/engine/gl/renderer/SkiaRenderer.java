@@ -109,6 +109,12 @@ public abstract class SkiaRenderer implements Renderer {
     }
 
     @Override
+    public void drawShadow(float x, float y, float width, float height, float cornerRadius, float blur, float offsetY, Color color) {
+        if (color == null || color.getA() <= 0f || width <= 0f || height <= 0f || !frameValid) return;
+        SkiaShapes.drawShadow(canvas, x, y, width, height, cornerRadius, blur, offsetY, alphas.argb(color));
+    }
+
+    @Override
     public void drawBorder(float x, float y, float width, float height, Color color, float thickness, float cornerRadius) {
         if (color == null || thickness <= 0 || !frameValid) return;
 

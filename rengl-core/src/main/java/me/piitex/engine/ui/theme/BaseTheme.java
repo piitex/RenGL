@@ -49,6 +49,15 @@ public class BaseTheme implements Theme {
     private Map<String, Object> containerEffect;
     private Path assetBase = Path.of("");
 
+    // Null until set: the Theme default, which may follow other tokens.
+    private Color shadowColor;
+    private Float shadowBlur;
+    private Float shadowOffsetY;
+    private Float popupCornerRadius;
+    private Float tooltipCornerRadius;
+    private Float popupFadeSeconds;
+    private Color destructive;
+
     private float cornerRadius = 6f;
     private float borderThickness = 1f;
 
@@ -246,6 +255,69 @@ public class BaseTheme implements Theme {
 
     public void setCornerRadius(float cornerRadius) {
         this.cornerRadius = cornerRadius;
+    }
+
+    @Override
+    public Color getShadowColor() {
+        return shadowColor != null ? shadowColor : Theme.super.getShadowColor();
+    }
+
+    public void setShadowColor(Color shadowColor) {
+        this.shadowColor = shadowColor;
+    }
+
+    @Override
+    public float getShadowBlur() {
+        return shadowBlur != null ? shadowBlur : Theme.super.getShadowBlur();
+    }
+
+    public void setShadowBlur(float shadowBlur) {
+        this.shadowBlur = shadowBlur;
+    }
+
+    @Override
+    public float getShadowOffsetY() {
+        return shadowOffsetY != null ? shadowOffsetY : Theme.super.getShadowOffsetY();
+    }
+
+    public void setShadowOffsetY(float shadowOffsetY) {
+        this.shadowOffsetY = shadowOffsetY;
+    }
+
+    @Override
+    public float getPopupCornerRadius() {
+        return popupCornerRadius != null ? popupCornerRadius : Theme.super.getPopupCornerRadius();
+    }
+
+    public void setPopupCornerRadius(float popupCornerRadius) {
+        this.popupCornerRadius = popupCornerRadius;
+    }
+
+    @Override
+    public float getTooltipCornerRadius() {
+        return tooltipCornerRadius != null ? tooltipCornerRadius : Theme.super.getTooltipCornerRadius();
+    }
+
+    public void setTooltipCornerRadius(float tooltipCornerRadius) {
+        this.tooltipCornerRadius = tooltipCornerRadius;
+    }
+
+    @Override
+    public float getPopupFadeSeconds() {
+        return popupFadeSeconds != null ? popupFadeSeconds : Theme.super.getPopupFadeSeconds();
+    }
+
+    public void setPopupFadeSeconds(float popupFadeSeconds) {
+        this.popupFadeSeconds = popupFadeSeconds;
+    }
+
+    @Override
+    public Color getDestructive() {
+        return destructive != null ? destructive : Theme.super.getDestructive();
+    }
+
+    public void setDestructive(Color destructive) {
+        this.destructive = destructive;
     }
 
     @Override

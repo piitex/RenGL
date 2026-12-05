@@ -132,6 +132,14 @@ Every token is a getter on `Theme`. A widget picks the tokens it needs.
 | `getCornerRadius()` | Box rounding for themed controls (default `6`) |
 | `getBorderThickness()` | Box border width for themed controls (default `1`) |
 | `getTooltipBackground()` / `getTooltipBorder()` / `getTooltipText()` ([`Paint`](colors-and-paints.md)) | Tooltip bubble. Each may be a gradient, a scrolling one or a rainbow |
+| `getTooltipCornerRadius()` | Tooltip rounding (`8`, or `0` if `getCornerRadius()` is `0`) |
+| `getPopupCornerRadius()` | Rounding of menus and dropdown lists (`12`, or `0` if `getCornerRadius()` is `0`) |
+| `getPopupFadeSeconds()` | How long menus and lists take to fade in (`0.12`). `0` shows them and tooltips at once, for reduced motion |
+| `getShadowColor()` / `getShadowBlur()` / `getShadowOffsetY()` | The [soft shadow](styling.md#shadows) under menus, lists, tooltips and toasts (30% black, `18`, `6`). A transparent color turns it off |
+| `getDestructive()` | [Destructive menu items](../input/menus.md#menuitem): a red that suits the field background |
+
+The last five rows are default methods, so a `Theme` written without them needs no change. `BaseTheme` has a setter for
+each, and they are settings in a theme file under the same names (`"popupCornerRadius"`, `"shadowBlur"`, and so on).
 
 ### The accent
 

@@ -39,6 +39,24 @@ not react to the mouse (that is what themed containers do). A [`Container`](../c
 its own: its hover color follows its background until you call `setHoverColor`, so a panel you give only a
 background color never flashes on hover. `setHoverFollowsBackground(true)` gives any element the same behavior.
 
+## Shadows
+
+A soft shadow floats a panel above what is behind it, such as a dialog:
+
+```java
+panel.getStyling().setShadow(BoxShadow.SOFT); // blur 18, 6 points down, 30% black
+panel.getStyling().setShadow(new BoxShadow(new Color(0f, 0f, 0f, 0.45f), 32f, 10f)); // color, blur, offset
+panel.getStyling().setShadow(null); // none, the default
+```
+
+`BoxShadow` is in `me.piitex.engine.ui.color`. The shadow follows the corner radius, is not part of the element's size,
+takes no clicks, and a parent that clips its children clips it too. Elements that paint their box through
+`Element.render` draw it, containers included. Themes leave it alone; `BoxShadow.of(theme)` is the shadow a theme gives
+its popups. A custom element can draw one with [`Renderer.drawShadow`](../reference/custom-elements.md#the-renderer).
+
+Menus, dropdown and combo box lists, tooltips and toasts have this shadow already, set by the theme's `getShadowColor()`,
+`getShadowBlur()` and `getShadowOffsetY()`.
+
 ## Defaults by type
 
 A fresh [`Element`](../core/element.md) is fully transparent: transparent background and hover colors, and a 1pt
@@ -133,6 +151,7 @@ right up to the edge covers the border there; add padding to a layout to keep ch
 | `getBorderColor` / `setBorderColor` | Border, a [`Color`](colors-and-paints.md#color) or a gradient |
 | `getBorderThickness` / `setBorderThickness` | Border width in points |
 | `getCornerRadius` / `setCornerRadius` | Corner rounding in points |
+| `getShadow` / `setShadow` | A [soft shadow](#shadows) under the box |
 | `resetBackgroundColor`, `resetHoverColor`, `resetBorderColor`, `resetBorderThickness`, `resetCornerRadius` | Undo a set: the property follows the theme again |
 | `followTheme` | All the resets at once (the text hover color is not themed and is kept) |
 | `applyThemeXxx` | Theme-facing versions that do not pin (used inside `Themeable.applyTheme`) |

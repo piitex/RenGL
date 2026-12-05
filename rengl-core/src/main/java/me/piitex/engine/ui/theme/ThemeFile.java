@@ -110,7 +110,14 @@ public final class ThemeFile {
             Map.entry("scrollTrack", "The color of the strip a scroll bar's handle moves along"),
             Map.entry("tooltipBackground", "The color behind a tooltip, like this one"),
             Map.entry("tooltipBorder", "The line round a tooltip"),
-            Map.entry("tooltipText", "The color of the words in a tooltip"));
+            Map.entry("tooltipText", "The color of the words in a tooltip"),
+            Map.entry("tooltipCornerRadius", "How round the corners of a tooltip are, in points"),
+            Map.entry("popupCornerRadius", "How round the corners of menus and dropdown lists are, in points"),
+            Map.entry("popupFadeSeconds", "How long menus and dropdown lists take to fade in, in seconds. 0 shows menus, lists and tooltips at once"),
+            Map.entry("shadowColor", "The shadow under menus, lists, tooltips and toasts. Fully transparent turns it off"),
+            Map.entry("shadowBlur", "How soft the edge of that shadow is, in points"),
+            Map.entry("shadowOffsetY", "How far below its box that shadow falls, in points"),
+            Map.entry("destructive", "The color of menu items that delete something"));
 
     private static final List<Token> TOKENS = List.of(
             paint("windowBackground", "Window Background", "Window", Theme::getWindowBackground, BaseTheme::setWindowBackground),
@@ -136,7 +143,14 @@ public final class ThemeFile {
             color("scrollTrack", "Scroll Track", "Scroll Bars", Theme::getScrollTrack, BaseTheme::setScrollTrack),
             paint("tooltipBackground", "Tooltip", "Tooltips", Theme::getTooltipBackground, BaseTheme::setTooltipBackground),
             paint("tooltipBorder", "Tooltip Border", "Tooltips", Theme::getTooltipBorder, BaseTheme::setTooltipBorder),
-            paint("tooltipText", "Tooltip Text", "Tooltips", Theme::getTooltipText, BaseTheme::setTooltipText));
+            paint("tooltipText", "Tooltip Text", "Tooltips", Theme::getTooltipText, BaseTheme::setTooltipText),
+            size("tooltipCornerRadius", "Tooltip Corner Radius", "Tooltips", 0, 64, Theme::getTooltipCornerRadius, BaseTheme::setTooltipCornerRadius),
+            size("popupCornerRadius", "Popup Corner Radius", "Popups", 0, 64, Theme::getPopupCornerRadius, BaseTheme::setPopupCornerRadius),
+            size("popupFadeSeconds", "Popup Fade", "Popups", 0, 2, Theme::getPopupFadeSeconds, BaseTheme::setPopupFadeSeconds),
+            color("shadowColor", "Shadow", "Popups", Theme::getShadowColor, BaseTheme::setShadowColor),
+            size("shadowBlur", "Shadow Blur", "Popups", 0, 64, Theme::getShadowBlur, BaseTheme::setShadowBlur),
+            size("shadowOffsetY", "Shadow Offset", "Popups", -32, 32, Theme::getShadowOffsetY, BaseTheme::setShadowOffsetY),
+            color("destructive", "Destructive", "Popups", Theme::getDestructive, BaseTheme::setDestructive));
 
     private static final Map<String, Token> BY_NAME = TOKENS.stream().collect(Collectors.toMap(Token::name, t -> t));
 

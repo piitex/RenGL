@@ -32,6 +32,7 @@ public class Styling {
     private boolean hoverFollowsBackground;
     private boolean themeHoverFollowsBackground; // what a reset of the hover color goes back to
     private Paint textHoverColor;
+    private BoxShadow shadow;
     private final Overridable<Float> borderThickness = new Overridable<>(1f);
     private final Overridable<Float> cornerRadius = new Overridable<>(0.0f);
 
@@ -136,6 +137,23 @@ public class Styling {
      */
     public void setTextHoverColor(Paint textHoverColor) {
         this.textHoverColor = textHoverColor;
+    }
+
+    /**
+     * The soft shadow drawn under the element's box, or null (the default) for none.
+     */
+    public BoxShadow getShadow() {
+        return shadow;
+    }
+
+    /**
+     * Sets a shadow under the element's box, such as {@link BoxShadow#SOFT} on a dialog panel; null for none. It is
+     * drawn by every element that paints its box through {@link me.piitex.engine.ui.Element#render}, containers
+     * included, takes no clicks and adds nothing to the element's size. A parent that clips its children clips it too.
+     * Themes leave it alone.
+     */
+    public void setShadow(BoxShadow shadow) {
+        this.shadow = shadow;
     }
 
     public float getBorderThickness() {
