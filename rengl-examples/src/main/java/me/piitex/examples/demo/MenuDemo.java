@@ -27,7 +27,8 @@ import java.io.File;
  *   <li><b>Right-click</b> the grey panel for a context menu, or the text below it (which has its own).</li>
  *   <li><b>Keyboard:</b> Ctrl+S saves from anywhere (the File menu's shortcut is bound), F10 or Alt+F/E/V open a menu,
  *       a letter chooses the underlined row. View has a radio group and a long list that scrolls.</li>
- *   <li><b>"More..." button</b> opens a plain popup menu under itself with {@link PopupMenu#showBelow}.</li>
+ *   <li><b>"More..." button</b> opens a plain popup menu under itself with {@link PopupMenu#showBelow}, with a
+ *       section header and a destructive item.</li>
  * </ul>
  * Whatever you pick shows in the status line.
  */
@@ -81,11 +82,15 @@ public class MenuDemo {
 
         ButtonOverlay more = new ButtonOverlay("More...", 100, 32);
         more.setPosition(600, 130);
+        MenuItem delete = new MenuItem("Delete", () -> status.setText("Delete"));
+        delete.setIcon(Feather.TRASH_2);
+        delete.setDestructive(true);
         PopupMenu moreMenu = new PopupMenu(
                 new MenuItem("Rename", () -> status.setText("Rename")),
                 new MenuItem("Duplicate", () -> status.setText("Duplicate")),
                 MenuItem.separator(),
-                new MenuItem("Delete", () -> status.setText("Delete")));
+                MenuItem.header("Danger zone"),
+                delete);
         more.onAction(() -> moreMenu.showBelow(more));
         root.addElement(more);
 

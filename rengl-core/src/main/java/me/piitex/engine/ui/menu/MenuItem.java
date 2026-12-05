@@ -1,5 +1,6 @@
 package me.piitex.engine.ui.menu;
 
+import me.piitex.engine.ui.color.Paint;
 import me.piitex.engine.ui.image.IconAsset;
 
 import java.util.ArrayList;
@@ -15,7 +16,8 @@ import java.util.function.Consumer;
  *     <li>a <b>check item</b>, {@link #check}: toggles a tick each time it is chosen;</li>
  *     <li>a <b>radio item</b>, {@link #radioGroup}: a ticked choice among a group, where choosing one clears the rest;</li>
  *     <li>a <b>submenu</b>, {@link #submenu}: opens a cascading menu to the side;</li>
- *     <li>a <b>separator</b>, {@link #separator()}: a thin divider line, never selectable.</li>
+ *     <li>a <b>separator</b>, {@link #separator()}: a thin divider line, never selectable;</li>
+ *     <li>a <b>header</b>, {@link #header}: a small caption over a section, never selectable.</li>
  * </ul>
  * Choosing an action or check item closes the whole menu first, then runs the callback,
  * so the callback is free to open a dialog or another menu.
@@ -27,6 +29,10 @@ public class MenuItem {
     private final boolean separator;
     private final boolean checkable;
     private boolean radio;
+    private boolean header;
+    private boolean destructive;
+    private Paint color;
+    private Paint highlightColor;
     private List<MenuItem> radioGroup;
     private boolean checked;
     private IconAsset icon;
@@ -54,6 +60,16 @@ public class MenuItem {
      */
     public static MenuItem separator() {
         return new MenuItem("", null, true, false);
+    }
+
+    /**
+     * A small muted caption naming the rows under it. It is never selectable: the keyboard skips it and it is not
+     * counted among the menu's items. The macOS system menu bar shows it as a dimmed row.
+     */
+    public static MenuItem header(String label) {
+        MenuItem item = new MenuItem(label, null);
+        item.header = true;
+        return item;
     }
 
     /**
@@ -119,7 +135,7 @@ public class MenuItem {
     }
 
     public boolean isEnabled() {
-        return enabled;
+        return enabled && !header;
     }
 
     /**
@@ -131,6 +147,50 @@ public class MenuItem {
 
     public boolean isSeparator() {
         return separator;
+    }
+
+    /**
+     * Whether this row is a section caption made with {@link #header}.
+     */
+    public boolean isHeader() {
+        return header;
+    }
+
+    public boolean isDestructive() {
+        return destructive;
+    }
+
+    /**
+     * Marks a row that deletes something or can't be undone: its label and icon are drawn in the theme's
+     * {@link me.piitex.engine.ui.theme.Theme#getDestructive() destructive color}, over a faint highlight of the same.
+     * {@link #setColor} and {@link #setHighlightColor} win over it. Only the in-window menus draw it.
+     */
+    public void setDestructive(boolean destructive) {
+        this.destructive = destructive;
+    }
+
+    public Paint getColor() {
+        return color;
+    }
+
+    /**
+     * The color of this row's label, icon and tick, or null (the default) for the menu's. A disabled row is still
+     * drawn dimmed. Only the in-window menus use it.
+     */
+    public void setColor(Paint color) {
+        this.color = color;
+    }
+
+    public Paint getHighlightColor() {
+        return highlightColor;
+    }
+
+    /**
+     * The highlight behind this row while it is hovered or active, or null (the default) for the menu's. Only the
+     * in-window menus use it.
+     */
+    public void setHighlightColor(Paint highlightColor) {
+        this.highlightColor = highlightColor;
     }
 
     /**

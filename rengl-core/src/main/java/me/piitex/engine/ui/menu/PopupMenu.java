@@ -5,6 +5,7 @@ import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.Element;
 import me.piitex.engine.ui.PopupHost;
 import me.piitex.engine.ui.color.AnimatedPaint;
+import me.piitex.engine.ui.color.BoxShadow;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.color.Paint;
 import me.piitex.engine.ui.theme.Theme;
@@ -43,6 +44,13 @@ public class PopupMenu {
     private float fontSize = 15f;
     private float itemHeight = 28f;
     private float minWidth = 160f;
+    private float paddingX = 6f;
+    private float paddingY = 6f;
+    private float cornerRadius = -1f; // negative: the theme's
+    private float fadeSeconds = -1f;  // negative: the theme's
+    private BoxShadow shadow;
+    private Paint iconColor;
+    private Paint shortcutColor;
     private Paint backgroundColor;
     private Paint hoverColor;
     private Paint textColor;
@@ -177,6 +185,84 @@ public class PopupMenu {
     }
 
     /**
+     * The panel's corner radius: the one set here, else the theme's
+     * {@link Theme#getPopupCornerRadius() popup corner radius}.
+     */
+    public float getCornerRadius() {
+        return cornerRadius >= 0f ? cornerRadius : theme().getPopupCornerRadius();
+    }
+
+    /**
+     * Pins the panel's corner radius; a negative value goes back to the theme. The highlight behind a row is rounded to
+     * match, by this less the {@link #setPadding horizontal padding}.
+     */
+    public void setCornerRadius(float cornerRadius) {
+        this.cornerRadius = cornerRadius;
+    }
+
+    public float getPaddingX() {
+        return paddingX;
+    }
+
+    public float getPaddingY() {
+        return paddingY;
+    }
+
+    /**
+     * The room between the panel's edge and its rows, on every side. Default 6.
+     */
+    public void setPadding(float padding) {
+        setPadding(padding, padding);
+    }
+
+    /**
+     * The room between the panel's edge and its rows: left and right of the highlight, and above the first and below
+     * the last row. Default 6 each.
+     */
+    public void setPadding(float horizontal, float vertical) {
+        this.paddingX = Math.max(0f, horizontal);
+        this.paddingY = Math.max(0f, vertical);
+    }
+
+    /**
+     * Pins the shadow under the panel, or {@link BoxShadow#NONE} for none; null goes back to the theme.
+     */
+    public void setShadow(BoxShadow shadow) {
+        this.shadow = shadow;
+    }
+
+    public BoxShadow getShadow() {
+        return shadow != null ? shadow : BoxShadow.of(theme());
+    }
+
+    /**
+     * How long the menu and its submenus take to fade in, in seconds; 0 shows them at once, and a negative value goes
+     * back to the theme's {@link Theme#getPopupFadeSeconds()}.
+     */
+    public void setFadeSeconds(float seconds) {
+        this.fadeSeconds = seconds;
+    }
+
+    public float getFadeSeconds() {
+        return fadeSeconds >= 0f ? fadeSeconds : theme().getPopupFadeSeconds();
+    }
+
+    /**
+     * Pins the color of the items' icons, such as a muted gray; null (the default) tints each icon like its label. An
+     * item with a color of its own, or a destructive one, keeps its icon in that color.
+     */
+    public void setIconColor(Paint color) {
+        this.iconColor = color;
+    }
+
+    /**
+     * Pins the color of the shortcut text and of section headers; null (the default) draws them in a faded text color.
+     */
+    public void setShortcutColor(Paint color) {
+        this.shortcutColor = color;
+    }
+
+    /**
      * Pins the panel background instead of following the theme; null goes back to the theme.
      */
     public void setBackgroundColor(Paint color) {
@@ -206,7 +292,7 @@ public class PopupMenu {
      * Moves the animated paints on; the open popup calls it every frame.
      */
     void advance(float delta) {
-        for (Paint paint : new Paint[]{backgroundColor, hoverColor, textColor, disabledTextColor, borderColor}) {
+        for (Paint paint : new Paint[]{backgroundColor, hoverColor, textColor, disabledTextColor, borderColor, iconColor, shortcutColor}) {
             AnimatedPaint.advanceIfAnimated(paint, delta);
         }
     }
@@ -229,6 +315,14 @@ public class PopupMenu {
 
     Paint border() {
         return borderColor != null ? borderColor : ThemeManager.getCurrent().getFieldBorder();
+    }
+
+    Paint iconColor() {
+        return iconColor;
+    }
+
+    Paint shortcutColor() {
+        return shortcutColor;
     }
 
     Theme theme() {

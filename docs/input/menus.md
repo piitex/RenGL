@@ -6,7 +6,7 @@ Three pieces share one menu model (`me.piitex.engine.ui.menu`):
 
 | Class | What it is |
 |---|---|
-| `MenuItem` | One row: an action, a check item, a submenu, or a separator |
+| `MenuItem` | One row: an action, a check item, a submenu, a separator, or a section header |
 | `PopupMenu` | A floating list of items shown at any point in the window |
 | `MenuBarOverlay` | A strip of titles ("File", "Edit", ...), each opening a `PopupMenu` |
 
@@ -36,7 +36,10 @@ MenuItem.check("Word wrap", false, on -> wrap(on)); // toggles a tick; callback 
 MenuItem.radioGroup(1, i -> setMode(i), "Day", "Dusk", "Night"); // a MenuItem[]: one ticked with a dot; choosing another moves it
 MenuItem.submenu("Create", itemA, itemB); // cascading submenu, any depth
 MenuItem.separator(); // divider line
+MenuItem.header("Recent"); // a small muted caption over a section
 ```
+
+A header is never selectable: the keyboard skips it and a screen reader does not count it.
 
 ```java
 item.setShortcut("Ctrl+S"); // shown right-aligned, and binds the key while the item is in a MenuBarOverlay (see Shortcuts)
@@ -45,7 +48,13 @@ item.setMnemonic('S'); // the letter that chooses it while its menu is open; und
 item.setEnabled(false); // dimmed; ignores hover and clicks
 item.setChecked(true); // silent, no callback
 item.setLabel("Save as...");
+item.setDestructive(true); // red label and icon over a faint red highlight, for Delete and the like
+item.setColor(Color.BLUE); // this row's label, icon and tick; any paint, null for the menu's
+item.setHighlightColor(new Color(0f, 0f, 1f, 0.15f)); // the highlight behind this row
 ```
+
+The destructive color is the theme's [`getDestructive()`](../styling/theming.md#the-tokens). A disabled row is drawn dimmed
+whatever its color.
 
 Choosing an action or check item **closes the whole menu first**, then runs the callback. The callback can therefore
 open a [`ModalContainer`](../containers/modal-container.md) or another menu.
@@ -199,15 +208,35 @@ left of its parent instead.
 
 ## Look
 
-Colors come from the active [`Theme`](../styling/theming.md) each time the menu opens, so a theme switch applies the next
-time it is shown: the field background and border, the theme text color, the placeholder color for disabled items and
-shortcuts, and the selection color for the highlight. Pin any of them on a `PopupMenu`:
+A menu is a rounded panel over a [soft shadow](../styling/styling.md#shadows). Colors come from the active
+[`Theme`](../styling/theming.md): the field background and border, the theme text color (faded for shortcuts and
+headers), the placeholder color for disabled items, and the selection color for the highlight. Pin any of them on a
+`PopupMenu`:
 
 ```java
 menu.setBackgroundColor(new Color(0.12f, 0.12f, 0.14f, 1f));
 menu.setHoverColor(...); menu.setTextColor(...); menu.setDisabledTextColor(...); menu.setBorderColor(...);
 menu.setFontSize(16f); menu.setItemHeight(30f); menu.setMinWidth(200f);
 ```
+
+The shape can be set too:
+
+```java
+menu.setCornerRadius(8f); // default: the theme's popup corner radius, 12; negative goes back to it
+menu.setPadding(4f); // between the panel's edge and its rows, default 6; or setPadding(horizontal, vertical)
+menu.setIconColor(new Color(0.5f, 0.5f, 0.55f, 1f)); // muted icons; null tints them like the label
+menu.setShortcutColor(Color.GRAY); // shortcuts and headers; null is the faded text color
+menu.setShadow(BoxShadow.NONE); // or your own BoxShadow; null goes back to the theme
+menu.setFadeSeconds(0f); // appear at once; negative goes back to the theme
+```
+
+The highlight behind a row is rounded to match the panel: the corner radius less the horizontal padding.
+
+A menu and each submenu fade in over about 0.12 seconds, growing slightly out of the corner they open from. It takes
+the mouse and keys from its first frame. The time is the theme's `getPopupFadeSeconds()`; an app with a reduced motion
+setting makes that 0, which also stops tooltips and dropdown lists fading. RenGL does not read the operating system's
+setting. Because the fade moves with `update`, code that draws a menu without ever updating it (an offscreen picture of
+a [`UiScreen`](../3d/scenes.md) refreshed with no time, say) should set the fade to 0 or refresh with a time.
 
 Pass null to a color setter to go back to the theme. Each takes any [`Paint`](../styling/colors-and-paints.md), so a panel or
 highlight can be a gradient. The menu bar's `setTextColor` is a paint too.
@@ -226,7 +255,7 @@ with the arrow keys. Small arrows at the top and bottom show there is more.
 
 | Class | Methods |
 |---|---|
-| `MenuItem` | `new MenuItem(label, action)`, `check`, `radioGroup`, `submenu`, `separator`, `get/setIcon`, `get/setMnemonic`, `isRadio`, `get/setLabel`, `get/setShortcut`, `is/setEnabled`, `is/setChecked`, `get/setAction`, `fire`, `getChildren`, `hasSubmenu`, `isSeparator`, `isCheckable` |
-| `PopupMenu` | `add`, `addAll`, `addSeparator`, `getItems`, `clear`, `show`, `showAtMouse`, `showBelow`, `close`, `isOpen`, `onOpen`, `onClose`, `get/setFontSize`, `get/setItemHeight`, `get/setMinWidth`, `setBackgroundColor`, `setHoverColor`, `setTextColor`, `setDisabledTextColor`, `setBorderColor` |
+| `MenuItem` | `new MenuItem(label, action)`, `check`, `radioGroup`, `submenu`, `separator`, `header`, `isHeader`, `is/setDestructive`, `get/setColor`, `get/setHighlightColor`, `get/setIcon`, `get/setMnemonic`, `isRadio`, `get/setLabel`, `get/setShortcut`, `is/setEnabled`, `is/setChecked`, `get/setAction`, `fire`, `getChildren`, `hasSubmenu`, `isSeparator`, `isCheckable` |
+| `PopupMenu` | `add`, `addAll`, `addSeparator`, `getItems`, `clear`, `show`, `showAtMouse`, `showBelow`, `close`, `isOpen`, `onOpen`, `onClose`, `get/setFontSize`, `get/setItemHeight`, `get/setMinWidth`, `setBackgroundColor`, `setHoverColor`, `setTextColor`, `setDisabledTextColor`, `setBorderColor`, `get/setCornerRadius`, `setPadding`, `getPaddingX`, `getPaddingY`, `setIconColor`, `setShortcutColor`, `get/setShadow`, `get/setFadeSeconds` |
 | `MenuBarOverlay` | `addMenu`, `getMenus`, `open`, `closeMenus`, `getOpenIndex`, `get/setFontSize`, `get/setTextColor`, `is/setUseNativeMenuBar`, `isNative`, `get/setMnemonic`, `onShortcut` |
 | `Element` | `getContextMenu`, `setContextMenu` |

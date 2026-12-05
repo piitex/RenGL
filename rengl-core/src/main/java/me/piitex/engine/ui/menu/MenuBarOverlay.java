@@ -343,7 +343,7 @@ public class MenuBarOverlay extends Overlay implements Themeable, ShortcutHandle
     /** The item with a shortcut that is this key press, looking inside submenus too. */
     private static MenuItem find(List<MenuItem> items, int key, int mods) {
         for (MenuItem item : items) {
-            if (item.isSeparator()) continue;
+            if (item.isSeparator() || item.isHeader()) continue;
             if (item.hasSubmenu()) {
                 MenuItem inner = find(item.getChildren(), key, mods);
                 if (inner != null) return inner;

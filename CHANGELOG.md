@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Popup menus look softer: 12 point corners, more padding, a soft shadow, smaller muted shortcuts, separators lined up with the labels, and a short fade in. `PopupMenu` gains `setCornerRadius`, `setPadding`, `setIconColor`, `setShortcutColor`, `setShadow` and `setFadeSeconds`; `MenuItem` gains `header`, `setDestructive`, `setColor` and `setHighlightColor`. See [Menus](docs/input/menus.md#look).
 - `Renderer.drawShadow`, the `BoxShadow` record and `Styling.setShadow` put a soft shadow under any panel. See [Shadows](docs/styling/styling.md#shadows).
 - `Theme` has new default methods for the above: `getShadowColor`, `getShadowBlur`, `getShadowOffsetY`, `getPopupCornerRadius`, `getTooltipCornerRadius`, `getPopupFadeSeconds` (0 for reduced motion) and `getDestructive`. A theme file saved by this version holds them, and 0.2.0 refuses to load such a file.
 - `rengl-packager`: each version is now written to a folder of its own, such as `dist\app-images\1.2.0`, so the files of different releases no longer mix. Scripts that pick the results up from the output folder need the version added to their path. Files from earlier builds stay where they are.

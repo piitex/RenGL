@@ -7,7 +7,9 @@ import me.piitex.engine.gl.renderer.Renderer;
 import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.PopupKeyListener;
+import me.piitex.engine.ui.animation.PopupFade;
 import me.piitex.engine.ui.color.AnimatedPaint;
+import me.piitex.engine.ui.color.BoxShadow;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.color.LinearGradient;
 import me.piitex.engine.ui.color.Paint;
@@ -27,17 +29,18 @@ import java.util.List;
  * window's outside-click dismissal treats a click on any submenu as "inside".
  */
 final class MenuPopup extends Container implements PopupKeyListener, Scrollable {
-    private static final float PAD_Y = 4f;         // panel top/bottom padding
-    private static final float PAD_X = 4f;         // gap between panel edge and highlight
-    private static final float TEXT_PAD = 10f;     // inside the highlight, before the label
+    private static final float TEXT_PAD = 12f;     // inside the highlight, before the label
     private static final float CHECK_COL = 20f;
-    private static final float ICON_COL = 24f;
+    private static final float ICON_COL = 26f;
     private static final float ICON_SIZE = 16f;
     private static final float WINDOW_EDGE = 4f;       // room kept between a scrolling menu and the window's edge
     private static final float WHEEL_STEP = 40f;
     private static final float ARROW_COL = 18f;
     private static final float SHORTCUT_GAP = 28f;
-    private static final float SEPARATOR_H = 9f;
+    private static final float SEPARATOR_H = 11f;
+    private static final float SEPARATOR_ALPHA = 0.6f;
+    private static final float MUTED_ALPHA = 0.55f;    // shortcuts and headers, as a share of the text color
+    private static final float DESTRUCTIVE_WASH = 0.14f;
     private static final float OPEN_DELAY = 0.12f;   // hover a submenu row this long before it opens
     private static final float SWITCH_DELAY = 0.22f; // hover a sibling row this long before an open submenu closes
 
@@ -54,6 +57,9 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
          * The row whose submenu is open, or the keyboard-highlighted row; -1 for none.
          */
         int active = -1;
+        /** The point it opened from, relative to (x, y), which it grows out of. */
+        float originX, originY;
+        final PopupFade fade = new PopupFade();
 
         Panel(List<MenuItem> items) {
             this.items = items;
@@ -80,6 +86,9 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     private final PopupHost win;
     private final List<Panel> panels = new ArrayList<>();
     private final org.jetbrains.skia.Font font;
+    private final org.jetbrains.skia.Font shortcutFont;
+    private final org.jetbrains.skia.Font headerFont;
+    private final float padX, padY;
     private boolean closed;
 
     /**
@@ -102,6 +111,11 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         this.menu = menu;
         this.win = win;
         this.font = new org.jetbrains.skia.Font(Font.getDefault(), menu.getFontSize());
+        this.shortcutFont = new org.jetbrains.skia.Font(Font.getDefault(), Math.max(8f, menu.getFontSize() - 1.5f));
+        this.headerFont = new org.jetbrains.skia.Font(Font.getDefault(), Math.max(8f, menu.getFontSize() - 3f));
+        headerFont.setEmboldened(true);
+        this.padX = menu.getPaddingX();
+        this.padY = menu.getPaddingY();
         setCursorMode(CursorMode.POINTER);
 
         panels.add(layout(menu.getItems(), x, y));
@@ -147,29 +161,35 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         panel.rowTop = new float[n];
         panel.rowH = new float[n];
 
-        float top = PAD_Y;
+        float top = padY;
+        float headerW = 0f;
         for (int i = 0; i < n; i++) {
             MenuItem item = items.get(i);
             panel.rowTop[i] = top;
-            panel.rowH[i] = item.isSeparator() ? SEPARATOR_H : menu.getItemHeight();
+            panel.rowH[i] = item.isSeparator() ? SEPARATOR_H
+                    : item.isHeader() ? Math.round(menu.getItemHeight() * 0.85f) : menu.getItemHeight();
             top += panel.rowH[i];
             if (item.isSeparator()) continue;
+            if (item.isHeader()) {
+                headerW = Math.max(headerW, TextShaping.width(headerFont, item.getLabel()));
+                continue;
+            }
             panel.labelW = Math.max(panel.labelW, TextShaping.width(font, item.getLabel()));
             if (item.isCheckable()) panel.checkCol = true;
             if (item.getIcon() != null) panel.iconCol = true;
             if (item.hasSubmenu()) panel.arrowCol = true;
             if (item.getShortcut() != null && !item.getShortcut().isEmpty()) {
                 panel.shortcutCol = true;
-                panel.shortcutW = Math.max(panel.shortcutW, TextShaping.width(font, item.getShortcut()));
+                panel.shortcutW = Math.max(panel.shortcutW, TextShaping.width(shortcutFont, item.getShortcut()));
             }
         }
-        panel.contentH = top + PAD_Y;
-        panel.w = Math.max(menu.getMinWidth(), 2 * PAD_X + 2 * TEXT_PAD
-                + (panel.checkCol ? CHECK_COL : 0f)
+        panel.contentH = top + padY;
+        float rowW = (panel.checkCol ? CHECK_COL : 0f)
                 + (panel.iconCol ? ICON_COL : 0f)
                 + panel.labelW
                 + (panel.shortcutCol ? SHORTCUT_GAP + panel.shortcutW : 0f)
-                + (panel.arrowCol ? ARROW_COL : 0f));
+                + (panel.arrowCol ? ARROW_COL : 0f);
+        panel.w = Math.max(menu.getMinWidth(), 2 * padX + 2 * TEXT_PAD + Math.max(rowW, headerW));
 
         double[] area = win.getPopupArea();
         double winW = area[2], winH = area[3];
@@ -177,6 +197,8 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         panel.h = (float) Math.min(panel.contentH, Math.max(winH - 2 * WINDOW_EDGE, 2 * menu.getItemHeight()));
         panel.x = (float) Math.max(area[0], Math.min(x, area[0] + winW - panel.w));
         panel.y = (float) Math.max(area[1], Math.min(y, area[1] + winH - panel.h));
+        panel.originX = (float) Math.clamp(x - panel.x, 0.0, panel.w);
+        panel.originY = (float) Math.clamp(y - panel.y, 0.0, panel.h);
         return panel;
     }
 
@@ -193,10 +215,11 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
 
         double[] area = win.getPopupArea();
         double areaRight = area[0] + area[2];
-        double y = parent.y + parent.rowTop[row] - parent.scroll - PAD_Y;
+        double y = parent.y + parent.rowTop[row] - parent.scroll - padY;
         Panel child = layout(item.getChildren(), parent.x + parent.w - 2, y);
         if (parent.x + parent.w - 2 + child.w > areaRight) {
             child.x = (float) Math.max(area[0], parent.x - child.w + 2); // no room on the right, so flip to the left
+            child.originX = child.w;
         }
         if (selectFirst) child.active = step(child, -1, 1);
         panels.add(child);
@@ -230,7 +253,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     /* Selection */
 
     private static boolean selectable(MenuItem item) {
-        return !item.isSeparator() && item.isEnabled();
+        return !item.isSeparator() && !item.isHeader() && item.isEnabled();
     }
 
     /**
@@ -250,10 +273,11 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     /**
      * Scrolls panel {@code panel} just far enough to show row {@code row}.
      */
-    private static void reveal(Panel panel, int row) {
+    private void reveal(Panel panel, int row) {
         if (row < 0 || panel.contentH <= panel.h) return;
-        float top = panel.rowTop[row] - (row == 0 ? PAD_Y : 0f); // the first row brings its padding with it
-        float bottom = panel.rowTop[row] + panel.rowH[row] + (row == panel.items.size() - 1 ? PAD_Y : 0f);
+        float top = panel.rowTop[row] - (row == 0 ? padY : 0f); // the first row brings its padding with it
+        if (row > 0 && panel.items.get(row - 1).isHeader()) top -= panel.rowH[row - 1] + (row == 1 ? padY : 0f); // and its caption
+        float bottom = panel.rowTop[row] + panel.rowH[row] + (row == panel.items.size() - 1 ? padY : 0f);
         if (top < panel.scroll) panel.scroll = top;
         else if (bottom > panel.scroll + panel.h) panel.scroll = bottom - panel.h;
         panel.scroll = Math.clamp(panel.scroll, 0f, panel.contentH - panel.h);
@@ -307,6 +331,8 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         if (closed) return;
         closed = true;
         font.close();
+        shortcutFont.close();
+        headerFont.close();
     }
 
     /* Input */
@@ -424,6 +450,15 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     public void update(float delta) {
         super.update(delta);
         menu.advance(delta);
+        if (!closed) {
+            for (Panel panel : panels) {
+                panel.fade.advance(delta);
+                for (MenuItem item : panel.items) {
+                    AnimatedPaint.advanceIfAnimated(item.getColor(), delta);
+                    AnimatedPaint.advanceIfAnimated(item.getHighlightColor(), delta);
+                }
+            }
+        }
         if (opening != null && !closed) {
             String text = opening;
             opening = null;
@@ -496,7 +531,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     /** "File menu, 6 items", or just "Menu" for a menu with no name. */
     private String openingText() {
         int count = 0;
-        for (MenuItem item : menu.getItems()) if (!item.isSeparator()) count++;
+        for (MenuItem item : menu.getItems()) if (!item.isSeparator() && !item.isHeader()) count++;
         String name = menu.getAccessibleName();
         return (name == null || name.isBlank() ? "Menu" : name + " menu") + ", " + count + (count == 1 ? " item" : " items");
     }
@@ -513,7 +548,7 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
         MenuItem item = panel.items.get(panel.active);
         int position = 0, count = 0;
         for (int i = 0; i < panel.items.size(); i++) {
-            if (panel.items.get(i).isSeparator()) continue;
+            if (panel.items.get(i).isSeparator() || panel.items.get(i).isHeader()) continue;
             count++;
             if (i <= panel.active) position = count;
         }
@@ -536,96 +571,136 @@ final class MenuPopup extends Container implements PopupKeyListener, Scrollable 
     @Override
     public void render(Renderer renderer) {
         if (closed) return;
-        boolean mouseOn = MouseTracker.isInWindow();
-        float radius = Math.min(menu.theme().getCornerRadius(), 8f);
+        float radius = menu.getCornerRadius();
+        float fadeSeconds = menu.getFadeSeconds();
+        BoxShadow shadow = menu.getShadow();
+
+        for (Panel panel : panels) {
+            panel.fade.begin(renderer, fadeSeconds, panel.x + panel.originX, panel.y + panel.originY);
+            renderPanel(renderer, panel, radius, shadow);
+            panel.fade.end(renderer);
+        }
+    }
+
+    private void renderPanel(Renderer renderer, Panel panel, float radius, BoxShadow shadow) {
         float thickness = menu.theme().getBorderThickness();
+        renderer.drawShadow(panel.x, panel.y, panel.w, panel.h, radius, shadow);
+        renderer.drawQuad(panel.x, panel.y, panel.w, panel.h, menu.background(), radius);
 
-        for (int p = 0; p < panels.size(); p++) {
-            Panel panel = panels.get(p);
-            renderer.drawQuad(panel.x + 1f, panel.y + 3f, panel.w, panel.h, new Color(0f, 0f, 0f, 0.20f), radius); // soft shadow
-            renderer.drawQuad(panel.x, panel.y, panel.w, panel.h, menu.background(), radius);
+        // Live hover only shows in the panel the pointer is over (and only while the mouse, not the
+        // keyboard, is driving); other panels show the row that owns the next submenu.
+        int hover = !keyboardMode && MouseTracker.isInWindow() ? panel.rowAt(getPointerX(), getPointerY()) : -1;
+        int shown = hover >= 0 ? hover : panel.active;
 
-            // Live hover only shows in the panel the pointer is over (and only while the mouse, not the
-            // keyboard, is driving); other panels show the row that owns the next submenu.
-            int hover = !keyboardMode && mouseOn ? panel.rowAt(getPointerX(), getPointerY()) : -1;
-            int shown = hover >= 0 ? hover : panel.active;
+        boolean scrolls = panel.contentH > panel.h;
+        if (scrolls) renderer.pushClip(panel.x, panel.y, panel.w, panel.h, radius);
+        for (int i = 0; i < panel.items.size(); i++) {
+            float rowY = panel.y + panel.rowTop[i] - panel.scroll, rowH = panel.rowH[i];
+            if (rowY + rowH < panel.y || rowY > panel.y + panel.h) continue; // scrolled out of sight
+            renderRow(renderer, panel, panel.items.get(i), rowY, rowH, i == shown, Math.max(0f, radius - padX));
+        }
 
-            boolean scrolls = panel.contentH > panel.h;
-            if (scrolls) renderer.pushClip(panel.x, panel.y, panel.w, panel.h);
-            for (int i = 0; i < panel.items.size(); i++) {
-                MenuItem item = panel.items.get(i);
-                float rowY = panel.y + panel.rowTop[i] - panel.scroll, rowH = panel.rowH[i];
-                if (rowY + rowH < panel.y || rowY > panel.y + panel.h) continue; // scrolled out of sight
-                if (item.isSeparator()) {
-                    float ly = rowY + rowH / 2f;
-                    renderer.drawLine(panel.x + PAD_X + 4f, ly, panel.x + panel.w - PAD_X - 4f, ly, menu.border(), 1f);
-                    continue;
-                }
-                boolean enabled = item.isEnabled();
-                if (i == shown && enabled) {
-                    renderer.drawQuad(panel.x + PAD_X, rowY, panel.w - 2 * PAD_X, rowH, menu.highlight(), Math.min(radius, 6f));
-                }
-                Paint color = enabled ? menu.text() : menu.disabledText();
-                float textX = panel.x + PAD_X + TEXT_PAD;
-
-                if (item.isRadio() && item.isChecked()) {
-                    renderer.drawCircle(textX + 5f, rowY + rowH / 2f, 3.2f, color);
-                } else if (item.isCheckable() && item.isChecked()) {
-                    float cx = textX + 6f, cy = rowY + rowH / 2f;
-                    renderer.drawLine(cx - 4f, cy, cx - 1f, cy + 3.5f, color, 2f);
-                    renderer.drawLine(cx - 1f, cy + 3.5f, cx + 5f, cy - 4f, color, 2f);
-                }
-                if (panel.checkCol) textX += CHECK_COL;
-
-                if (item.getIcon() != null) {
-                    int size = Math.round(ICON_SIZE);
-                    renderer.drawImage(IconCache.loadResource(item.getIcon().resourcePath(), size, size), textX,
-                            rowY + (rowH - size) / 2f, size, size, 0f, 1f, solid(color));
-                }
-                if (panel.iconCol) textX += ICON_COL;
-
-                float textH = FontMetricsCompat.of(font).getHeight();
-                float textY = rowY + (rowH - textH) / 2f;
-                renderer.drawText(item.getLabel(), textX, textY, font, color);
-                int mnemonic = item.mnemonicIndex();
-                if (mnemonic >= 0) {
-                    float ux = textX + TextShaping.width(font, item.getLabel().substring(0, mnemonic));
-                    float uw = TextShaping.width(font, item.getLabel().substring(mnemonic, mnemonic + 1));
-                    renderer.drawLine(ux, textY + textH + 1f, ux + uw, textY + textH + 1f, color, 1f);
-                }
-
-                String shortcut = item.getShortcut();
-                if (shortcut != null && !shortcut.isEmpty()) {
-                    float sx = panel.x + panel.w - PAD_X - TEXT_PAD - (panel.arrowCol ? ARROW_COL : 0f)
-                            - TextShaping.width(font, shortcut);
-                    renderer.drawText(shortcut, sx, rowY + (rowH - textH) / 2f, font, menu.disabledText());
-                }
-                if (item.hasSubmenu()) {
-                    float ax = panel.x + panel.w - PAD_X - TEXT_PAD - 2f, ay = rowY + rowH / 2f;
-                    renderer.drawLine(ax - 4f, ay - 4f, ax, ay, color, 1.6f);
-                    renderer.drawLine(ax, ay, ax - 4f, ay + 4f, color, 1.6f);
-                }
+        if (scrolls) {
+            renderer.popClip();
+            float cx = panel.x + panel.w / 2f;
+            Paint hint = menu.disabledText();
+            if (panel.scroll > 0) { // more above
+                renderer.drawLine(cx - 4f, panel.y + 8f, cx, panel.y + 4f, hint, 1.6f);
+                renderer.drawLine(cx, panel.y + 4f, cx + 4f, panel.y + 8f, hint, 1.6f);
             }
-
-            if (scrolls) {
-                renderer.popClip();
-                float cx = panel.x + panel.w / 2f;
-                Paint hint = menu.disabledText();
-                if (panel.scroll > 0) { // more above
-                    renderer.drawLine(cx - 4f, panel.y + 8f, cx, panel.y + 4f, hint, 1.6f);
-                    renderer.drawLine(cx, panel.y + 4f, cx + 4f, panel.y + 8f, hint, 1.6f);
-                }
-                if (panel.scroll < panel.contentH - panel.h) { // more below
-                    float by = panel.y + panel.h;
-                    renderer.drawLine(cx - 4f, by - 8f, cx, by - 4f, hint, 1.6f);
-                    renderer.drawLine(cx, by - 4f, cx + 4f, by - 8f, hint, 1.6f);
-                }
-            }
-
-            if (thickness > 0) {
-                renderer.drawBorder(panel.x, panel.y, panel.w, panel.h, menu.border(), thickness, radius);
+            if (panel.scroll < panel.contentH - panel.h) { // more below
+                float by = panel.y + panel.h;
+                renderer.drawLine(cx - 4f, by - 8f, cx, by - 4f, hint, 1.6f);
+                renderer.drawLine(cx, by - 4f, cx + 4f, by - 8f, hint, 1.6f);
             }
         }
+
+        if (thickness > 0) {
+            renderer.drawBorder(panel.x, panel.y, panel.w, panel.h, menu.border(), thickness, radius);
+        }
+    }
+
+    private void renderRow(Renderer renderer, Panel panel, MenuItem item, float rowY, float rowH, boolean shown,
+                           float highlightRadius) {
+        float left = panel.x + padX + TEXT_PAD, right = panel.x + panel.w - padX - TEXT_PAD;
+        float labelX = left + (panel.checkCol ? CHECK_COL : 0f) + (panel.iconCol ? ICON_COL : 0f);
+        if (item.isSeparator()) {
+            float ly = rowY + rowH / 2f;
+            renderer.pushAlpha(SEPARATOR_ALPHA);
+            renderer.drawLine(labelX, ly, right, ly, menu.border(), 1f);
+            renderer.popAlpha();
+            return;
+        }
+        if (item.isHeader()) {
+            float textH = FontMetricsCompat.of(headerFont).getHeight();
+            drawMuted(renderer, item.getLabel(), left, rowY + (rowH - textH) / 2f + 1f, headerFont);
+            return;
+        }
+
+        boolean enabled = item.isEnabled();
+        Paint own = item.getColor() != null ? item.getColor()
+                : item.isDestructive() ? menu.theme().getDestructive() : null;
+        if (shown && enabled) {
+            float hx = panel.x + padX, hw = panel.w - 2 * padX;
+            if (item.getHighlightColor() != null) {
+                renderer.drawQuad(hx, rowY, hw, rowH, item.getHighlightColor(), highlightRadius);
+            } else if (item.isDestructive()) {
+                renderer.pushAlpha(DESTRUCTIVE_WASH);
+                renderer.drawQuad(hx, rowY, hw, rowH, own, highlightRadius);
+                renderer.popAlpha();
+            } else {
+                renderer.drawQuad(hx, rowY, hw, rowH, menu.highlight(), highlightRadius);
+            }
+        }
+        Paint color = !enabled ? menu.disabledText() : own != null ? own : menu.text();
+
+        if (item.isRadio() && item.isChecked()) {
+            renderer.drawCircle(left + 5f, rowY + rowH / 2f, 3.2f, color);
+        } else if (item.isCheckable() && item.isChecked()) {
+            float cx = left + 6f, cy = rowY + rowH / 2f;
+            renderer.drawLine(cx - 4f, cy, cx - 1f, cy + 3.5f, color, 2f);
+            renderer.drawLine(cx - 1f, cy + 3.5f, cx + 5f, cy - 4f, color, 2f);
+        }
+
+        if (item.getIcon() != null) {
+            int size = Math.round(ICON_SIZE);
+            Paint tint = enabled && own == null && menu.iconColor() != null ? menu.iconColor() : color;
+            renderer.drawImage(IconCache.loadResource(item.getIcon().resourcePath(), size, size),
+                    left + (panel.checkCol ? CHECK_COL : 0f), rowY + (rowH - size) / 2f, size, size, 0f, 1f, solid(tint));
+        }
+
+        float textH = FontMetricsCompat.of(font).getHeight();
+        float textY = rowY + (rowH - textH) / 2f;
+        renderer.drawText(item.getLabel(), labelX, textY, font, color);
+        int mnemonic = item.mnemonicIndex();
+        if (mnemonic >= 0) {
+            float ux = labelX + TextShaping.width(font, item.getLabel().substring(0, mnemonic));
+            float uw = TextShaping.width(font, item.getLabel().substring(mnemonic, mnemonic + 1));
+            renderer.drawLine(ux, textY + textH + 1f, ux + uw, textY + textH + 1f, color, 1f);
+        }
+
+        String shortcut = item.getShortcut();
+        if (shortcut != null && !shortcut.isEmpty()) {
+            float sx = right - (panel.arrowCol ? ARROW_COL : 0f) - TextShaping.width(shortcutFont, shortcut);
+            float sy = rowY + (rowH - FontMetricsCompat.of(shortcutFont).getHeight()) / 2f;
+            if (enabled) drawMuted(renderer, shortcut, sx, sy, shortcutFont);
+            else renderer.drawText(shortcut, sx, sy, shortcutFont, menu.disabledText());
+        }
+        if (item.hasSubmenu()) {
+            float ax = right - 2f, ay = rowY + rowH / 2f;
+            renderer.drawLine(ax - 4f, ay - 4f, ax, ay, color, 1.6f);
+            renderer.drawLine(ax, ay, ax - 4f, ay + 4f, color, 1.6f);
+        }
+    }
+
+    private void drawMuted(Renderer renderer, String text, float x, float y, org.jetbrains.skia.Font f) {
+        if (menu.shortcutColor() != null) {
+            renderer.drawText(text, x, y, f, menu.shortcutColor());
+            return;
+        }
+        renderer.pushAlpha(MUTED_ALPHA);
+        renderer.drawText(text, x, y, f, menu.text());
+        renderer.popAlpha();
     }
 
     private static Color solid(Paint paint) {
