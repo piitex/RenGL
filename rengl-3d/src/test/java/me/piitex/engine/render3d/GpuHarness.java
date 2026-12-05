@@ -81,6 +81,8 @@ final class GpuHarness {
         Recorder recorder = new Recorder();
         String[] info = new String[2];
         boolean[] rendered = new boolean[1];
+        boolean[] checked = new boolean[1];
+        Throwable[] renderError = new Throwable[1];
         RenderAPI[] actual = new RenderAPI[1];
         Throwable[] startError = new Throwable[1];
 
@@ -118,8 +120,17 @@ final class GpuHarness {
                     viewport.setResolutionScale(viewport.getResolutionScale() * viewportSize / target.width());
                     return;
                 }
-                if (inner != null) inner.render(device, target, delta);
+                if (inner != null) {
+                    try {
+                        inner.render(device, target, delta);
+                    } catch (Throwable t) {
+                        renderError[0] = t; // the viewport switches itself off, so the checks will never run
+                        window.close();
+                        throw t;
+                    }
+                }
                 if (++frame == frames) {
+                    checked[0] = true;
                     try {
                         checks.run(device, target, recorder);
                     } catch (Throwable t) {
@@ -163,6 +174,10 @@ final class GpuHarness {
         }
         if (!rendered[0]) {
             return new Run(false, "the window never drew a 3D frame (no display, or no " + api + " device)", null, null, Map.of());
+        }
+        if (!checked[0]) {
+            recorder.results.put("checks ran", renderError[0] != null ? "drawing threw " + renderError[0]
+                    : "the window closed before " + frames + " frames were drawn");
         }
         return new Run(true, null, info[0], actual[0], recorder.results);
     }

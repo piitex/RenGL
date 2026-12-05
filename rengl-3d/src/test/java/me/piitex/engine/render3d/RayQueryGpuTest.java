@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /**
  * Ray queries on a real GPU: a cube is built into an acceleration structure, placed in a scene, and a fragment shader
  * shoots a ray down the z axis from every pixel and paints red where it hits and blue where it does not. The cube is then
- * moved by updating the scene, and the red must follow. Skips where the GPU has no ray queries (and on OpenGL, which has none).
+ * moved by updating the scene, and the red must follow. Skips where the GPU has no ray queries (software ray tracing included, and OpenGL, which has none).
  */
 class RayQueryGpuTest {
     private static final int VIEW = 256;
@@ -59,7 +59,8 @@ class RayQueryGpuTest {
 
         @Override
         public void init(GpuDevice device) {
-            supported = device.supportsRayTracing();
+            // Not the software tracer: it has no rayQueryEXT for a shader of one's own (SoftRayGpuTest covers it).
+            supported = device.supportsRayTracing() && !device.softwareRayTracing();
             if (!supported) return;
             Mesh cube = Mesh.cube(1f);
             geometry = device.createRayGeometry(cube.vertices(), cube.vertexCount(), Mesh.FLOATS_PER_VERTEX, cube.indices());
@@ -104,7 +105,7 @@ class RayQueryGpuTest {
     void aCubeIsHitWhereItStands() {
         Content content = new Content();
         GpuHarness.Run run = GpuHarness.run(RenderAPI.VULKAN, VIEW, viewport -> viewport.setContent(content), (device, target, recorder) -> {
-            if (!device.supportsRayTracing()) return;
+            if (!content.supported) return;
             ByteBuffer pixels = target.readPixels();
             try {
                 // The view is SPAN units across: (x, 0) in the world is at pixel (x / SPAN + 0.5) * VIEW across, halfway down.
