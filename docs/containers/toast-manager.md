@@ -57,7 +57,8 @@ Toasts stack away from the corner, newest nearest it. Positions are `TOP_LEFT`, 
 
 ## Look
 
-The toasts follow the theme (container background and border, text color, accent). To restyle:
+The toasts follow the theme (container background and border, text color, accent, and the
+[soft shadow](../styling/styling.md#shadows)). To restyle:
 
 ```java
 toasts.setBackgroundPaint(new Color(0.1f, 0.1f, 0.12f, 0.95f));   // pins it against theme switches

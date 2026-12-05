@@ -4,6 +4,7 @@ import me.piitex.engine.ui.text.TextShaping;
 import me.piitex.engine.Window;
 import me.piitex.engine.gl.renderer.Renderer;
 import me.piitex.engine.input.MouseTracker;
+import me.piitex.engine.ui.color.BoxShadow;
 import me.piitex.engine.ui.color.Color;
 import me.piitex.engine.ui.color.Paint;
 import me.piitex.engine.ui.text.Font;
@@ -565,7 +566,6 @@ public class ToastManager extends Container {
         org.jetbrains.skia.Font f = getFont();
         float lineH = TextLayout.lineHeight(f);
         float textH = FontMetricsCompat.of(f).getHeight();
-        boolean bottom = position.name().startsWith("BOTTOM");
         for (Toast toast : visible()) {
             if (Float.isNaN(toast.x) || toast.wrapWidth < 0f) continue; // not laid out yet
             float alpha = Math.min(1f, toast.age / SLIDE_SECONDS);
@@ -574,9 +574,7 @@ public class ToastManager extends Container {
             float x = toast.x, y = toast.y, w = toast.width, h = toast.height;
 
             renderer.pushAlpha(alpha);
-            renderer.pushAlpha(0.22f);
-            renderer.drawQuad(x + 1f, y + (bottom ? -1f : 3f), w, h, Color.BLACK, cornerRadius); // a soft shadow
-            renderer.popAlpha();
+            renderer.drawShadow(x, y, w, h, cornerRadius, BoxShadow.of(ThemeManager.getCurrent()));
             renderer.drawQuad(x, y, w, h, backgroundPaint.get(), cornerRadius);
             renderer.pushClip(x, y, w, h, cornerRadius);
             renderer.drawQuad(x, y, STRIPE, h, stripeFor(toast.level), 0f);

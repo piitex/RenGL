@@ -48,6 +48,10 @@ the left of the cursor instead. Its colors come from the current theme's tooltip
 | `Theme.getTooltipBackground()` | Fill |
 | `Theme.getTooltipBorder()` | Border |
 | `Theme.getTooltipText()` | Text |
+| `Theme.getTooltipCornerRadius()` | Rounding (default `8`) |
+| `Theme.getShadowColor()` and friends | The [soft shadow](../styling/styling.md#shadows) under the bubble |
+
+The bubble fades in over a tenth of a second, unless the theme's `getPopupFadeSeconds()` is 0.
 
 Each is a [`Paint`](../styling/colors-and-paints.md), so a tooltip can be a gradient or a scrolling one.
 

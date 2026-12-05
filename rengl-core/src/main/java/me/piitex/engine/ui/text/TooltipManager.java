@@ -5,6 +5,7 @@ import me.piitex.engine.gl.renderer.Renderer;
 import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.Element;
 import me.piitex.engine.ui.color.AnimatedPaint;
+import me.piitex.engine.ui.color.BoxShadow;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.ui.theme.Theme;
 import me.piitex.engine.ui.theme.ThemeManager;
@@ -28,8 +29,10 @@ import java.util.function.ToDoubleFunction;
  * break in the text still starts a new line.
  */
 public final class TooltipManager {
-    private static final float FONT_SIZE = 13f;
-    private static final float PADDING = 6f;
+    private static final float FONT_SIZE = 12.5f;
+    private static final float PAD_X = 10f;
+    private static final float PAD_Y = 7f;
+    private static final float FADE_SECONDS = 0.1f;
     private static final float CURSOR_OFFSET_X = 12f;
     private static final float CURSOR_OFFSET_Y = 20f;
     private static final float MAX_WIDTH = 360f; // a longer line is wrapped
@@ -89,13 +92,13 @@ public final class TooltipManager {
         float lineHeight = FontMetricsCompat.of(f).getHeight();
         float winW = window.getWindowOptions().getWidth();
         float winH = window.getWindowOptions().getHeight();
-        List<String> lines = wrap(text, Math.max(80f, Math.min(MAX_WIDTH, winW - 2 * PADDING - 8f)), s -> TextShaping.width(f, s));
+        List<String> lines = wrap(text, Math.max(80f, Math.min(MAX_WIDTH, winW - 2 * PAD_X - 8f)), s -> TextShaping.width(f, s));
         float textWidth = 0f;
         for (String line : lines) {
             textWidth = Math.max(textWidth, TextShaping.width(f, line));
         }
-        float w = textWidth + PADDING * 2;
-        float h = lineHeight * lines.size() + PADDING * 2;
+        float w = textWidth + PAD_X * 2;
+        float h = lineHeight * lines.size() + PAD_Y * 2;
 
         float x = (float) MouseTracker.getX() + CURSOR_OFFSET_X;
         float y = (float) MouseTracker.getY() + CURSOR_OFFSET_Y;
@@ -104,11 +107,18 @@ public final class TooltipManager {
         if (y + h > winH) y = Math.max(0f, (float) MouseTracker.getY() - h - 6f);
 
         Theme theme = target.getTooltipTheme() != null ? target.getTooltipTheme() : ThemeManager.getCurrent();
-        renderer.drawQuad(x, y, w, h, theme.getTooltipBackground(), 4f);
-        renderer.drawBorder(x, y, w, h, theme.getTooltipBorder(), 1f, 4f);
+        float radius = theme.getTooltipCornerRadius();
+        // A theme that turns popup fades off (reduced motion) turns this one off too.
+        boolean fades = theme.getPopupFadeSeconds() > 0f;
+        float alpha = fades ? Math.clamp((hover.time - target.getTooltipDelay()) / FADE_SECONDS, 0f, 1f) : 1f;
+        renderer.pushAlpha(alpha);
+        renderer.drawShadow(x, y, w, h, radius, BoxShadow.of(theme));
+        renderer.drawQuad(x, y, w, h, theme.getTooltipBackground(), radius);
+        renderer.drawBorder(x, y, w, h, theme.getTooltipBorder(), 1f, radius);
         for (int i = 0; i < lines.size(); i++) {
-            renderer.drawText(lines.get(i), x + PADDING, y + PADDING + i * lineHeight, f, theme.getTooltipText());
+            renderer.drawText(lines.get(i), x + PAD_X, y + PAD_Y + i * lineHeight, f, theme.getTooltipText());
         }
+        renderer.popAlpha();
     }
 
     /**
