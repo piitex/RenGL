@@ -178,22 +178,22 @@ class ComboBoxOverlayTest {
     void theListOpensBelowTheFieldAndFlipsAboveWhenThereIsNoRoom() {
         key(GLFW.GLFW_KEY_DOWN);
         Container popup = host.getPopup();
-        assertEquals(10 + 30, popup.getY(), 0.001);
+        assertEquals(10 + 30 + 4, popup.getY(), 0.001, "a small gap under the field");
         assertEquals(10, popup.getX(), 0.001);
         assertEquals(200, popup.getWidth(), 0.001);
-        assertEquals(5 * 30, popup.getHeight(), 0.001);
+        assertEquals(5 * 30 + 10, popup.getHeight(), 0.001, "the rows and the padding round them");
 
         combo.close();
         combo.setPosition(10, 560);
         key(GLFW.GLFW_KEY_DOWN);
-        assertEquals(560 - 5 * 30, host.getPopup().getY(), 0.001);
+        assertEquals(560 - 4 - (5 * 30 + 10), host.getPopup().getY(), 0.001);
     }
 
     @Test
     void aLongListIsCappedAtTheMaxVisibleRows() {
         combo.setMaxVisibleRows(3);
         key(GLFW.GLFW_KEY_DOWN);
-        assertEquals(3 * 30, host.getPopup().getHeight(), 0.001);
+        assertEquals(3 * 30 + 10, host.getPopup().getHeight(), 0.001);
     }
 
     @Test

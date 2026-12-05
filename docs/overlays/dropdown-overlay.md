@@ -22,6 +22,7 @@ by a parent [`ScrollContainer`](../containers/scroll-container.md), and closes o
 dropdown if the dropdown moves while open, and closes if the dropdown is removed, disabled or scrolled out of view.
 
 The constructor is `DropdownOverlay(double width, double height)`. The height is also the height of each row in the open list.
+The list opens 4 points below the box, with 5 points of padding round its rows.
 
 ## Items and selection
 
@@ -95,8 +96,10 @@ press on it never picks a row.
 
 ## Look
 
-The box uses the text-field theme tokens, and the open list reuses the dropdown's own styling, with the theme
-selection color marking the selected row. The background, hover and border colors may be a [`Color`](../styling/colors-and-paints.md#color) or a gradient.
+The box uses the text-field theme tokens, and the open list reuses the dropdown's own styling. The list has rounded
+rows, a [soft shadow](../styling/styling.md#shadows) and the same short fade as a [menu](../input/menus.md#look). The
+selected row is tinted with the theme selection color and ticked in the accent color. The list is rounded by the
+theme's popup corner radius (or the box's, if larger); a dropdown with a corner radius of 0 keeps a square list. The background, hover and border colors may be a [`Color`](../styling/colors-and-paints.md#color) or a gradient.
 
 ```java
 dropdown.getStyling().setBackgroundColor(new Color(0.12f, 0.12f, 0.14f, 1f));

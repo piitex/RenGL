@@ -202,7 +202,7 @@ class WorldUiTest {
         Container popup = window.getPopup();
         assertNotNull(popup);
         assertInstanceOf(WorldContainer.class, popup.getParent(), "drawn and pointed at through the camera");
-        assertEquals(120, popup.getY(), 1e-3, "no room below in the part of the world in view, so it opens above");
+        assertEquals(106, popup.getY(), 1e-3, "no room below in the part of the world in view, so it opens above");
 
         clickWorld(170, 150, LEFT); // the second row
         assertEquals(1, dropdown.getSelectedIndex());
@@ -221,7 +221,7 @@ class WorldUiTest {
         camera.setPosition(200, 140); // pan a little: the popup is still in view, at its place in the world
         window.followPopupAnchor();
         assertSame(popup, window.getPopup());
-        assertEquals(120, popup.getY(), 1e-3);
+        assertEquals(106, popup.getY(), 1e-3);
 
         camera.setPosition(5000, 5000);
         window.followPopupAnchor();

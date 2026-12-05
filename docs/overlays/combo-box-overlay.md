@@ -60,4 +60,5 @@ String typed = city.getText();   // always the field's text, which may be none o
 ## Look
 
 The field is themed like a `TextFieldOverlay`; the list uses the field's own colors (background, hover, border), with its **selection color** marking the
-highlighted row. Pin them with `getStyling()` and `setTextColor` as for a field. Call `dispose()` when permanently discarding one.
+highlighted row. The row of the item the text names is ticked in the theme's accent color. The list looks and fades in
+like a [dropdown's](dropdown-overlay.md#look). Pin them with `getStyling()` and `setTextColor` as for a field. Call `dispose()` when permanently discarding one.

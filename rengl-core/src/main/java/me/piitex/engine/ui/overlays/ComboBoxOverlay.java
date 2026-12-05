@@ -4,11 +4,13 @@ import me.piitex.engine.gl.renderer.Renderer;
 import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.PopupHost;
+import me.piitex.engine.ui.animation.PopupFade;
 import me.piitex.engine.ui.color.Paint;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.ui.scroll.Scrollable;
 import me.piitex.engine.ui.text.Font;
 import me.piitex.engine.ui.text.FontMetricsCompat;
+import me.piitex.engine.ui.theme.ThemeManager;
 import org.jetbrains.skia.Typeface;
 import org.lwjgl.glfw.GLFW;
 
@@ -214,13 +216,12 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
     private void show() {
         PopupHost host = getPopupHost();
         if (host == null) return;
-        SuggestionPopup p = new SuggestionPopup();
+        // The list is remade on every keystroke; one that is already open carries its fade over rather than flashing.
+        SuggestionPopup p = new SuggestionPopup(popup == null ? new PopupFade() : popup.fade);
         float rowH = rowHeight();
-        float h = Math.min(suggestions.size(), maxVisibleRows) * rowH;
-        double[] area = host.getPopupArea();
-        double top = getAbsoluteY();
-        float y = (float) (top + getHeight());
-        if (y + h > area[1] + area[3] && top - h >= area[1]) y = (float) top - h; // no room below, so open upward
+        float h = Math.min(suggestions.size(), maxVisibleRows) * rowH + 2 * PopupList.PAD;
+        float y = PopupList.top(host, getAbsoluteY(), getHeight(), h); // upward when there is only room there
+        p.upward = y < getAbsoluteY();
         p.setBounds(getAbsoluteX(), y, getWidth(), h);
         p.reveal(highlighted);
         // showPopup closes the old list first, which runs its dismiss callback and clears the highlight; put both back after.
@@ -396,19 +397,29 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
     private class SuggestionPopup extends Container implements Scrollable {
         private float scroll;
 
-        SuggestionPopup() {
+        private final PopupFade fade;
+        private boolean upward;
+
+        SuggestionPopup(PopupFade fade) {
             super(0, 0);
+            this.fade = fade;
             setCursorMode(CursorMode.POINTER);
             onMouseClick(event -> pick(rowAt(event.getMouseY())));
         }
 
         private int rowAt(double mouseY) {
-            int index = (int) Math.floor((mouseY - getY() + scroll) / rowHeight());
+            double local = mouseY - getY() - PopupList.PAD;
+            if (local < 0 || local >= viewHeight()) return -1;
+            int index = (int) Math.floor((local + scroll) / rowHeight());
             return index >= 0 && index < suggestions.size() ? index : -1;
         }
 
+        private float viewHeight() {
+            return (float) getHeight() - 2 * PopupList.PAD;
+        }
+
         private float maxScroll() {
-            return Math.max(0f, suggestions.size() * rowHeight() - (float) getHeight());
+            return Math.max(0f, suggestions.size() * rowHeight() - viewHeight());
         }
 
         /**
@@ -418,7 +429,7 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
             if (index < 0) return;
             float top = index * rowHeight(), bottom = top + rowHeight();
             if (top < scroll) scroll = top;
-            else if (bottom > scroll + (float) getHeight()) scroll = bottom - (float) getHeight();
+            else if (bottom > scroll + viewHeight()) scroll = bottom - viewHeight();
             scroll = Math.max(0f, Math.min(scroll, maxScroll()));
         }
 
@@ -428,37 +439,53 @@ public class ComboBoxOverlay<T> extends TextFieldOverlay {
         }
 
         @Override
+        public void update(float delta) {
+            super.update(delta);
+            fade.advance(delta);
+        }
+
+        @Override
         public void render(Renderer renderer) {
             ComboBoxOverlay<T> owner = ComboBoxOverlay.this;
             float x = (float) getX(), y = (float) getY(), w = (float) getWidth(), h = (float) getHeight();
             float rowH = rowHeight();
-            float radius = owner.getStyling().getCornerRadius();
+            float radius = PopupList.radius(owner.getStyling().getCornerRadius());
+            float rowRadius = PopupList.rowRadius(radius);
             Paint hoverPaint = owner.getStyling().getHoverColor();
             Paint text = owner.getTextColor();
             org.jetbrains.skia.Font f = owner.getRowFont();
             float textH = FontMetricsCompat.of(f).getHeight();
+            T chosenItem = owner.getSelectedItem();
 
-            renderer.drawQuad(x, y, w, h, owner.getStyling().getBackgroundColor(), radius);
-            renderer.pushClip(x, y, w, h, radius);
+            fade.begin(renderer, ThemeManager.getCurrent().getPopupFadeSeconds(), x, upward ? y + h : y);
+            PopupList.drawPanel(renderer, x, y, w, h, radius, owner.getStyling().getBackgroundColor());
+            float rowX = x + PopupList.PAD, rowW = w - 2 * PopupList.PAD - (maxScroll() > 0f ? 7f : 0f);
+            float viewY = y + PopupList.PAD, viewH = viewHeight();
+            renderer.pushClip(rowX, viewY, rowW, viewH, rowRadius);
             double mx = getPointerX(), my = getPointerY();
             int hoverRow = MouseTracker.isInWindow() && contains(mx, my) ? rowAt(my) : -1;
             int first = Math.max(0, (int) (scroll / rowH));
             for (int i = first; i < suggestions.size(); i++) {
-                float rowY = y + i * rowH - scroll;
-                if (rowY >= y + h) break;
-                if (i == highlighted) renderer.drawQuad(x, rowY, w, rowH, owner.getSelectionColor(), 0f);
-                else if (i == hoverRow) renderer.drawQuad(x, rowY, w, rowH, hoverPaint, 0f);
-                renderer.drawText(owner.labelOf(suggestions.get(i)), x + 8f, rowY + (rowH - textH) / 2f, f, text);
-            }
-            if (maxScroll() > 0f) {
-                float track = h - 4f, thumb = Math.max(18f, track * h / (suggestions.size() * rowH));
-                float thumbY = y + 2f + (track - thumb) * (scroll / maxScroll());
-                renderer.pushAlpha(0.45f);
-                renderer.drawQuad(x + w - 6f, thumbY, 3f, thumb, text, 1.5f);
-                renderer.popAlpha();
+                float rowY = viewY + i * rowH - scroll;
+                if (rowY >= viewY + viewH) break;
+                if (i == highlighted) renderer.drawQuad(rowX, rowY, rowW, rowH, owner.getSelectionColor(), rowRadius);
+                else if (i == hoverRow) renderer.drawQuad(rowX, rowY, rowW, rowH, hoverPaint, rowRadius);
+                boolean chosen = chosenItem != null && chosenItem.equals(suggestions.get(i));
+                renderer.pushClip(rowX, rowY, rowW - (chosen ? PopupList.CHECK_COL : 0f), rowH);
+                renderer.drawText(owner.labelOf(suggestions.get(i)), rowX + PopupList.TEXT_PAD, rowY + (rowH - textH) / 2f, f, text);
+                renderer.popClip();
+                if (chosen) PopupList.drawCheck(renderer, rowX + rowW, rowY, rowH);
             }
             renderer.popClip();
+            if (maxScroll() > 0f) {
+                float track = viewH - 4f, thumb = Math.max(18f, track * viewH / (suggestions.size() * rowH));
+                float thumbY = viewY + 2f + (track - thumb) * (scroll / maxScroll());
+                renderer.pushAlpha(0.45f);
+                renderer.drawQuad(x + w - 8f, thumbY, 3f, thumb, text, 1.5f);
+                renderer.popAlpha();
+            }
             renderer.drawBorder(x, y, w, h, owner.getStyling().getBorderColor(), owner.getStyling().getBorderThickness(), radius);
+            fade.end(renderer);
         }
     }
 

@@ -9,6 +9,7 @@ import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.ui.containers.Container;
 import me.piitex.engine.ui.CursorMode;
 import me.piitex.engine.ui.Focusable;
+import me.piitex.engine.ui.animation.PopupFade;
 import me.piitex.engine.ui.scroll.ScrollBarStyle;
 import me.piitex.engine.ui.scroll.Scrollable;
 import me.piitex.engine.ui.color.Color;
@@ -210,14 +211,10 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
         ListPopup p = new ListPopup();
         float rowH = (float) getHeight();
         int rows = Math.min(items.size(), maxVisibleRows);
-        float h = rows * rowH;
+        float h = rows * rowH + 2 * PopupList.PAD;
         // The popup is a top-level container, so it is positioned in the host's coordinates.
-        double[] area = host.getPopupArea();
-        double top = getAbsoluteY();
-        float y = (float) (top + getHeight());
-        if (y + h > area[1] + area[3] && top - h >= area[1]) {
-            y = (float) top - h; // not enough room below, so open upward
-        }
+        float y = PopupList.top(host, getAbsoluteY(), getHeight(), h); // upward when there is only room there
+        p.upward = y < getAbsoluteY();
         p.setBounds(getAbsoluteX(), y, getWidth(), h);
         p.scrollToRevealSelected();
         popup = p;
@@ -362,6 +359,8 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
         private float scroll; // in rows' worth of pixels, 0 = top
         private boolean draggingThumb;
         private double dragAnchorMouseY, dragAnchorScroll;
+        private final PopupFade fade = new PopupFade();
+        private boolean upward;
 
         ListPopup() {
             super(0, 0);
@@ -380,12 +379,20 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
             return (float) DropdownOverlay.this.getHeight();
         }
 
-        private float maxScroll() {
-            return Math.max(0f, items.size() * rowHeight() - (float) getHeight());
+        /** The height the rows show in: the list less the padding above and below them. */
+        private float viewHeight() {
+            return (float) getHeight() - 2 * PopupList.PAD;
         }
 
+        private float maxScroll() {
+            return Math.max(0f, items.size() * rowHeight() - viewHeight());
+        }
+
+        /** The row at {@code mouseY}, or -1 in the padding above and below the rows. */
         private int rowAt(double mouseY) {
-            return (int) Math.floor((mouseY - getY() + scroll) / rowHeight());
+            double local = mouseY - getY() - PopupList.PAD;
+            if (local < 0 || local >= viewHeight()) return -1;
+            return (int) Math.floor((local + scroll) / rowHeight());
         }
 
         /**
@@ -393,28 +400,28 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
          */
         private float barStrip() {
             if (maxScroll() <= 0f) return 0f;
-            return scrollBarStyle.getThickness() + 2 * scrollBarStyle.getMargin();
+            return scrollBarStyle.getThickness() + 2 * scrollBarStyle.getMargin(); // the list's own padding is outside it
         }
 
         private boolean onBar(double px, double py) {
-            return barStrip() > 0f && px >= getX() + getWidth() - barStrip() && contains(px, py);
+            return barStrip() > 0f && px >= getX() + getWidth() - PopupList.PAD - barStrip() && contains(px, py);
         }
 
         private double trackX() {
-            return getX() + getWidth() - scrollBarStyle.getThickness() - scrollBarStyle.getMargin();
+            return getX() + getWidth() - PopupList.PAD / 2 - scrollBarStyle.getThickness() - scrollBarStyle.getMargin();
         }
 
         private double trackY() {
-            return getY() + scrollBarStyle.getMargin();
+            return getY() + PopupList.PAD + scrollBarStyle.getMargin();
         }
 
         private double trackHeight() {
-            return Math.max(0, getHeight() - 2 * scrollBarStyle.getMargin());
+            return Math.max(0, viewHeight() - 2 * scrollBarStyle.getMargin());
         }
 
         private double thumbLength() {
             double trackH = trackHeight();
-            double raw = trackH * getHeight() / (items.size() * rowHeight());
+            double raw = trackH * viewHeight() / (items.size() * rowHeight());
             return Math.max(scrollBarStyle.getMinThumbLength(), Math.min(trackH, raw));
         }
 
@@ -467,7 +474,7 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
             float top = selectedIndex * rowHeight();
             float bottom = top + rowHeight();
             if (top < scroll) scroll = top;
-            else if (bottom > scroll + (float) getHeight()) scroll = bottom - (float) getHeight();
+            else if (bottom > scroll + viewHeight()) scroll = bottom - viewHeight();
             scroll = Math.max(0f, Math.min(scroll, maxScroll()));
         }
 
@@ -477,32 +484,46 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
         }
 
         @Override
+        public void update(float delta) {
+            super.update(delta);
+            fade.advance(delta);
+        }
+
+        @Override
         public void render(Renderer renderer) {
             DropdownOverlay<T> owner = DropdownOverlay.this;
             float x = (float) getX(), y = (float) getY(), w = (float) getWidth(), h = (float) getHeight();
             float rowH = rowHeight();
-            float radius = owner.getStyling().getCornerRadius();
+            float radius = PopupList.radius(owner.getStyling().getCornerRadius());
+            float rowRadius = PopupList.rowRadius(radius);
             Paint bg = owner.getStyling().getBackgroundColor();
             Paint hoverPaint = owner.getStyling().getHoverColor();
             Paint border = owner.getStyling().getBorderColor();
 
-            renderer.drawQuad(x, y, w, h, bg, radius);
+            fade.begin(renderer, ThemeManager.getCurrent().getPopupFadeSeconds(), x, upward ? y + h : y);
+            PopupList.drawPanel(renderer, x, y, w, h, radius, bg);
 
-            renderer.pushClip(x, y, w, h, radius);
             float strip = barStrip();
-            renderer.pushClip(x, y, w - strip, h); // rows stop short of the scrollbar
+            float rowX = x + PopupList.PAD, rowW = w - 2 * PopupList.PAD - strip; // rows stop short of the scrollbar
+            float viewY = y + PopupList.PAD, viewH = viewHeight();
+            renderer.pushClip(rowX, viewY, rowW, viewH, rowRadius);
             double mx = getPointerX(), my = getPointerY();
             int hoverRow = MouseTracker.isInWindow() && contains(mx, my) && !onBar(mx, my) ? rowAt(my) : -1;
             int first = Math.max(0, (int) (scroll / rowH));
             for (int i = first; i < items.size(); i++) {
-                float rowY = y + i * rowH - scroll;
-                if (rowY >= y + h) break;
-                if (i == selectedIndex) {
-                    renderer.drawQuad(x, rowY, w, rowH, owner.selectionColor.get(), 0f);
+                float rowY = viewY + i * rowH - scroll;
+                if (rowY >= viewY + viewH) break;
+                boolean chosen = i == selectedIndex;
+                if (chosen) {
+                    renderer.drawQuad(rowX, rowY, rowW, rowH, owner.selectionColor.get(), rowRadius);
                 } else if (i == hoverRow) {
-                    renderer.drawQuad(x, rowY, w, rowH, hoverPaint, 0f);
+                    renderer.drawQuad(rowX, rowY, rowW, rowH, hoverPaint, rowRadius);
                 }
-                owner.drawLabel(renderer, owner.labelProvider.apply(items.get(i)), x + 8f, rowY, rowH, owner.textColor.get());
+                float labelW = rowW - PopupList.TEXT_PAD - (chosen ? PopupList.CHECK_COL : 0f);
+                renderer.pushClip(rowX, rowY, PopupList.TEXT_PAD + labelW, rowH);
+                owner.drawLabel(renderer, owner.labelProvider.apply(items.get(i)), rowX + PopupList.TEXT_PAD, rowY, rowH, owner.textColor.get());
+                renderer.popClip();
+                if (chosen) PopupList.drawCheck(renderer, rowX + rowW, rowY, rowH);
             }
             renderer.popClip();
 
@@ -517,9 +538,9 @@ public class DropdownOverlay<T> extends Overlay implements Themeable, Focusable,
                     renderer.drawQuad((float) trackX(), (float) thumbY(), thickness, (float) thumbLength(), thumb, barRadius);
                 }
             }
-            renderer.popClip();
 
             renderer.drawBorder(x, y, w, h, border, owner.getStyling().getBorderThickness(), radius);
+            fade.end(renderer);
         }
     }
 

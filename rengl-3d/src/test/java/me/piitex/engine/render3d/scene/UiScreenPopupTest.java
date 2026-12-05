@@ -214,9 +214,9 @@ class UiScreenPopupTest {
             assertTrue(box.isOpen());
             assertNotNull(screen.getPopup());
             assertEquals(20, screen.getPopup().getX(), 1e-6);
-            assertEquals(44, screen.getPopup().getY(), 1e-6, "just under the box");
-            screen.refresh();
-            assertFalse(java.util.Arrays.equals(before, pixel(screen, 40, 44 + 12)), "the list is drawn over what was there");
+            assertEquals(48, screen.getPopup().getY(), 1e-6, "just under the box");
+            screen.refresh(1f); // past the fade in
+            assertFalse(java.util.Arrays.equals(before, pixel(screen, 40, 53 + 12)), "the list is drawn over what was there");
         }
     }
 
@@ -234,12 +234,12 @@ class UiScreenPopupTest {
         try (UiScreen screen = new UiScreen(root)) {
             click(screen, 40, 32);
             // the right end of the second row, clear of its text
-            screen.pointAt(at(40, 44 + 24 + 12));
+            screen.pointAt(at(40, 53 + 24 + 12));
+            screen.refresh(1f); // past the fade in
+            int[] hovered = pixel(screen, 110, 53 + 24 + 12);
+            screen.pointAt(at(40, 53 + 48 + 12)); // now the third row
             screen.refresh();
-            int[] hovered = pixel(screen, 110, 44 + 24 + 12);
-            screen.pointAt(at(40, 44 + 48 + 12)); // now the third row
-            screen.refresh();
-            int[] plain = pixel(screen, 110, 44 + 24 + 12);
+            int[] plain = pixel(screen, 110, 53 + 24 + 12);
             assertFalse(java.util.Arrays.equals(hovered, plain), "the hover colour follows the pointer on the screen, not the mouse on the desktop");
         }
     }
@@ -253,7 +253,7 @@ class UiScreenPopupTest {
         try (UiScreen screen = new UiScreen(root)) {
             click(screen, 40, 32);
             assertTrue(box.isOpen());
-            click(screen, 40, 44 + 24 + 12); // the second row
+            click(screen, 40, 53 + 24 + 12); // the second row
             assertEquals(List.of("green"), chosen);
             assertFalse(box.isOpen());
             assertNull(screen.getPopup());
@@ -315,9 +315,9 @@ class UiScreenPopupTest {
         box.onSelect(chosen::add);
         try (UiScreen screen = new UiScreen(root)) {
             click(screen, 40, 32);
-            screen.pointAt(at(40, 44 + 12));
+            screen.pointAt(at(40, 53 + 12));
             assertTrue(screen.scroll(0, -3), "the list took the wheel");
-            screen.pointAt(at(40, 44 + 12));
+            screen.pointAt(at(40, 53 + 12));
             screen.press();
             screen.release();
             assertEquals(1, chosen.size());
