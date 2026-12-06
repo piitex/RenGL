@@ -73,7 +73,7 @@ final class Obfuscator {
             for (Path candidate : List.of(given, given.resolve("lib").resolve(PROGRAM), given.resolve(PROGRAM))) {
                 if (Files.isRegularFile(candidate)) return candidate;
             }
-            throw new IllegalArgumentException("--proguard " + given + " is not proguard.jar or a ProGuard folder");
+            throw new IllegalArgumentException("--proguard-path " + given + " is not proguard.jar or a ProGuard folder");
         }
         Path dir = cache.resolve(VERSION);
         Path program = dir.resolve("lib").resolve(PROGRAM);
@@ -158,7 +158,7 @@ final class Obfuscator {
                 .directory(work.toFile()).inheritIO().start();
         if (process.waitFor() != 0) {
             throw new IOException("ProGuard failed (see its output above). For warnings about classes it cannot find that your app "
-                    + "never uses, add -dontwarn lines to a rules file (--obfuscate-rules, or obfuscateRules= in the project's settings).");
+                    + "never uses, add -dontwarn lines to a rules file (--proguard-rules, or proguardRules= in the project's settings).");
         }
     }
 

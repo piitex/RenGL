@@ -61,18 +61,18 @@ public final class Packager {
                                        AllFilesystemObjects or *. <args> follow the app's exe, e.g. "%%1". Explorer sorts
                                        the entries of a target by <id>
               --jdk <platform>=<path>  Use this JDK for a platform instead of downloading Corretto's jmods; repeat
-              --obfuscate              Rename the classes, methods and fields of the main jar with ProGuard, so decompiled
+              --proguard               Rename the classes, methods and fields of the main jar with ProGuard, so decompiled
                                        code is hard to follow. Downloads ProGuard %s (GPL-2.0) the first time. Writes the
                                        names' mapping into <output>/<version>/mapping: keep it to read stack traces,
                                        never ship it
-              --obfuscate-jar <file>   With --obfuscate: another jar of yours in the input folder to rename in; repeat
-              --obfuscate-rules <file> With --obfuscate: a ProGuard rules file of yours, such as -keep lines for names your
+              --proguard-jar <file>    With --proguard: another jar of yours in the input folder to rename in; repeat
+              --proguard-rules <file>  With --proguard: a ProGuard rules file of yours, such as -keep lines for names your
                                        code looks up; repeat
-              --proguard <path>        With --obfuscate: a proguard.jar or ProGuard folder to use instead of downloading
+              --proguard-path <path>   With --proguard: a proguard.jar or ProGuard folder to use instead of downloading
               --encrypt-strings        Encrypt the string literals of the main jar, so they cannot be read out of its class
                                        files. A deterrent, not secure storage: the code that decrypts them ships with the app
               --encrypt-jar <file>     With --encrypt-strings: another jar of yours in the input folder to encrypt; repeat
-              --aidsfuscate            Go beyond --obfuscate's renaming with Aidsfuscator %s: flattens and shuffles the main
+              --aidsfuscate            Go beyond --proguard's renaming with Aidsfuscator %s: flattens and shuffles the main
                                        jar's control flow, encrypts its strings and integers its own way, salts its methods
                                        and classes, obfuscates references, and adds a class-hash integrity check. Downloaded
                                        the first time; never renames or trims anything, so it adds nothing for code found by
@@ -168,7 +168,7 @@ public final class Packager {
         List<String> modules = modules(options, allJars);
         System.out.println("Java modules in the runtime: " + String.join(", ", modules));
 
-        List<String> obfuscate = chosenJars(options, "obfuscate", "obfuscate-jar", input, mainJar);
+        List<String> obfuscate = chosenJars(options, "proguard", "proguard-jar", input, mainJar);
         List<Path> rules = rulesFiles(options);
         List<String> encrypt = chosenJars(options, "encrypt-strings", "encrypt-jar", input, mainJar);
         List<String> aidsfuscate = chosenJars(options, "aidsfuscate", "aidsfuscate-jar", input, mainJar);
@@ -184,7 +184,7 @@ public final class Packager {
                 Platform host = Platform.host();
                 Path jmods = jdkFinder.jmods(host != null ? host : platforms.getFirst());
                 Path mapping = output.resolve("mapping").resolve(app.name() + "-" + app.version() + ".txt");
-                Path proguard = options.containsKey("proguard") ? Path.of(required(options, "proguard")).toAbsolutePath() : null;
+                Path proguard = options.containsKey("proguard-path") ? Path.of(required(options, "proguard-path")).toAbsolutePath() : null;
                 allJars = obfuscate(allJars, obfuscate, app.mainClass(), rules, jmods, mapping, proguard, obfuscatedDir);
             }
             if (encryptedDir != null) allJars = encryptStrings(allJars, encrypt, encryptedDir);
@@ -256,14 +256,14 @@ public final class Packager {
     }
 
     private static List<Path> rulesFiles(Map<String, List<String>> options) {
-        if (!options.containsKey("obfuscate")) {
-            for (String needs : List.of("obfuscate-rules", "proguard")) {
-                if (options.containsKey(needs)) throw new IllegalArgumentException("--" + needs + " needs --obfuscate");
+        if (!options.containsKey("proguard")) {
+            for (String needs : List.of("proguard-rules", "proguard-path")) {
+                if (options.containsKey(needs)) throw new IllegalArgumentException("--" + needs + " needs --proguard");
             }
         }
-        return options.getOrDefault("obfuscate-rules", List.of()).stream().map(file -> {
+        return options.getOrDefault("proguard-rules", List.of()).stream().map(file -> {
             Path path = Path.of(file).toAbsolutePath();
-            if (!Files.isRegularFile(path)) throw new IllegalArgumentException("--obfuscate-rules " + path + " does not exist");
+            if (!Files.isRegularFile(path)) throw new IllegalArgumentException("--proguard-rules " + path + " does not exist");
             return path;
         }).toList();
     }
@@ -422,7 +422,7 @@ public final class Packager {
         }
     }
 
-    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer", "obfuscate", "encrypt-strings", "aidsfuscate");
+    private static final Set<String> FLAGS = Set.of("help", "no-archive", "installer", "proguard", "encrypt-strings", "aidsfuscate");
 
     private static Map<String, List<String>> parse(String[] args) {
         Map<String, List<String>> options = new TreeMap<>();

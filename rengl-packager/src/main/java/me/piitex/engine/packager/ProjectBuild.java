@@ -47,16 +47,16 @@ final class ProjectBuild {
     /** The settings, spelled as in the settings file. On the command line they are -Name, --name or --main-class alike. */
     private static final List<String> SETTINGS = List.of("name", "mainClass", "mainJar", "platform", "installer", "noArchive",
             "icon", "version", "vendor", "description", "identifier", "addModules", "content", "fileAssociation", "shellVerb",
-            "documentTypes", "output", "obfuscate", "obfuscateJars", "obfuscateRules", "proguard", "encryptStrings", "encryptJars",
+            "documentTypes", "output", "proguard", "proguardJars", "proguardRules", "proguardPath", "encryptStrings", "encryptJars",
             "aidsfuscate", "aidsfuscateJars", "aidsfuscator");
     /** Settings given once per value, on several lines or several times (their values hold commas and bars, so are not split). */
     private static final Set<String> REPEATING = Set.of("fileAssociation", "shellVerb");
     /** Settings that are comma separated lists. */
-    private static final Set<String> LISTS = Set.of("icon", "content", "obfuscateJars", "obfuscateRules", "encryptJars", "aidsfuscateJars");
+    private static final Set<String> LISTS = Set.of("icon", "content", "proguardJars", "proguardRules", "encryptJars", "aidsfuscateJars");
     /** Settings that are paths in the project. */
-    private static final Set<String> PATHS = Set.of("mainJar", "icon", "content", "documentTypes", "output", "obfuscateRules", "proguard", "aidsfuscator");
+    private static final Set<String> PATHS = Set.of("mainJar", "icon", "content", "documentTypes", "output", "proguardRules", "proguardPath", "aidsfuscator");
     /** Settings that are true or false, and mean true when named on the command line alone. */
-    private static final Set<String> SWITCHES = Set.of("noArchive", "obfuscate", "encryptStrings", "aidsfuscate");
+    private static final Set<String> SWITCHES = Set.of("noArchive", "proguard", "encryptStrings", "aidsfuscate");
 
     private static final Pattern ENGINE_JAR = Pattern.compile("^(RenGL|rengl-core)-(\\d+(\\.\\d+)+.*?)(-natives-.+)?\\.jar$", Pattern.CASE_INSENSITIVE);
     private static final Pattern NOT_MAIN_JAR = Pattern.compile("-(sources|javadoc|tests)\\.jar$|^original-", Pattern.CASE_INSENSITIVE);
@@ -72,14 +72,14 @@ final class ProjectBuild {
             List.of("# Java modules the app loads by reflection, which the packager cannot see.",
                     "# addModules=java.logging,java.prefs"),
             List.of("# Rename the classes, methods and fields in your jar with ProGuard (downloaded the first time), so",
-                    "# decompiled code is hard to follow. Test the packaged app: see obfuscateRules.",
-                    "# obfuscate=true"),
+                    "# decompiled code is hard to follow. Test the packaged app: see proguardRules.",
+                    "# proguard=true"),
             List.of("# A ProGuard rules file you write yourself, such as -keep lines for names your code looks up. Leave this",
                     "# off unless you have written that file: the build stops if it is not there.",
-                    "# obfuscateRules=proguard.pro"),
+                    "# proguardRules=proguard.pro"),
             List.of("# Encrypt the string literals in your jar, so they cannot be read out of its class files.",
                     "# encryptStrings=true"),
-            List.of("# Go beyond obfuscate's renaming with Aidsfuscator (downloaded the first time): flattens and shuffles",
+            List.of("# Go beyond proguard's renaming with Aidsfuscator (downloaded the first time): flattens and shuffles",
                     "# control flow, encrypts strings and integers its own way, salts methods and classes, obfuscates",
                     "# references, and adds a class-hash integrity check. No license is published for it.",
                     "# aidsfuscate=true"));
@@ -121,13 +121,13 @@ final class ProjectBuild {
               -DocumentTypes <file>   macOS Info.plist document types, relative to the project
               -Output <dir>           Where to write, relative to the project, in a folder per version.
                                       Default: dist/app-images
-              -Obfuscate              Rename the classes, methods and fields of the app's jar with ProGuard
-              -ObfuscateJars <files>  With -Obfuscate: other jars of yours to rename in, by file name; comma separated
-              -ObfuscateRules <files> With -Obfuscate: ProGuard rules files of yours, relative to the project; comma separated
-              -ProGuard <path>        A proguard.jar or ProGuard folder to use instead of downloading one
+              -Proguard               Rename the classes, methods and fields of the app's jar with ProGuard
+              -ProguardJars <files>   With -Proguard: other jars of yours to rename in, by file name; comma separated
+              -ProguardRules <files>  With -Proguard: ProGuard rules files of yours, relative to the project; comma separated
+              -ProguardPath <path>    A proguard.jar or ProGuard folder to use instead of downloading one
               -EncryptStrings         Encrypt the string literals of the app's jar. A deterrent, not secure storage
               -EncryptJars <files>    With -EncryptStrings: other jars of yours to encrypt, by file name; comma separated
-              -Aidsfuscate            Go beyond -Obfuscate's renaming with Aidsfuscator: flattens and shuffles control flow,
+              -Aidsfuscate            Go beyond -Proguard's renaming with Aidsfuscator: flattens and shuffles control flow,
                                       encrypts strings and integers its own way, salts methods and classes, obfuscates
                                       references, and adds a class-hash integrity check. No license is published for it
               -AidsfuscateJars <files> With -Aidsfuscate: other jars of yours to harden, by file name; comma separated
@@ -169,7 +169,7 @@ final class ProjectBuild {
                     update = true;
                     continue;
                 }
-                case "noArchive", "obfuscate", "encryptStrings", "aidsfuscate" -> {
+                case "noArchive", "proguard", "encryptStrings", "aidsfuscate" -> {
                     if (value != null && !value.matches("(?i)true|false")) throw new IllegalArgumentException(arg + " is true or false, not '" + value + "'");
                     given.put(setting, List.of(value == null ? "true" : value.toLowerCase(Locale.ROOT)));
                     continue;
@@ -333,12 +333,12 @@ final class ProjectBuild {
             args.add("--installer");
         }
         if (single(settings, "noArchive", "false").equals("true")) args.add("--no-archive");
-        if (single(settings, "obfuscate", "false").equals("true")) {
-            args.add("--obfuscate");
-            for (String other : settings.getOrDefault("obfuscateJars", List.of())) args.addAll(List.of("--obfuscate-jar", other));
-            for (String rules : settings.getOrDefault("obfuscateRules", List.of())) args.addAll(List.of("--obfuscate-rules", project.resolve(rules).toString()));
-            String proguard = single(settings, "proguard", "");
-            if (!proguard.isEmpty()) args.addAll(List.of("--proguard", project.resolve(proguard).toString()));
+        if (single(settings, "proguard", "false").equals("true")) {
+            args.add("--proguard");
+            for (String other : settings.getOrDefault("proguardJars", List.of())) args.addAll(List.of("--proguard-jar", other));
+            for (String rules : settings.getOrDefault("proguardRules", List.of())) args.addAll(List.of("--proguard-rules", project.resolve(rules).toString()));
+            String proguardPath = single(settings, "proguardPath", "");
+            if (!proguardPath.isEmpty()) args.addAll(List.of("--proguard-path", project.resolve(proguardPath).toString()));
         }
         if (single(settings, "encryptStrings", "false").equals("true")) {
             args.add("--encrypt-strings");

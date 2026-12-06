@@ -101,20 +101,20 @@
     A file of Info.plist entries (the <array> of document types) that replaces the types made from FileAssociation on
     macOS, relative to the project. File setting: documentTypes.
 
-.PARAMETER Obfuscate
+.PARAMETER Proguard
     Rename the classes, methods and fields of the app's jar with ProGuard (GPL-2.0, downloaded the first time), so
     decompiled code is hard to follow. The mapping of the names is written to the output's mapping folder: keep it to
-    read stack traces, and do not ship it. File setting: obfuscate=true.
+    read stack traces, and do not ship it. File setting: proguard=true.
 
-.PARAMETER ObfuscateJars
-    With Obfuscate: other jars of yours to rename in, by file name. Repeat or comma separate. File setting: obfuscateJars.
+.PARAMETER ProguardJars
+    With Proguard: other jars of yours to rename in, by file name. Repeat or comma separate. File setting: proguardJars.
 
-.PARAMETER ObfuscateRules
-    With Obfuscate: ProGuard rules files of yours, relative to the project, such as -keep lines for names your code
-    looks up. Repeat or comma separate. File setting: obfuscateRules.
+.PARAMETER ProguardRules
+    With Proguard: ProGuard rules files of yours, relative to the project, such as -keep lines for names your code
+    looks up. Repeat or comma separate. File setting: proguardRules.
 
-.PARAMETER ProGuard
-    With Obfuscate: a proguard.jar or ProGuard folder to use instead of downloading one. File setting: proguard.
+.PARAMETER ProguardPath
+    With Proguard: a proguard.jar or ProGuard folder to use instead of downloading one. File setting: proguardPath.
 
 .PARAMETER EncryptStrings
     Encrypt the string literals of the app's jar, so they cannot be read out of its class files. A deterrent, not secure
@@ -148,10 +148,10 @@ param(
     [string[]]$ShellVerb = @(),
     [string]$DocumentTypes = '',
     [string]$Output = 'dist\app-images',
-    [switch]$Obfuscate,
-    [string[]]$ObfuscateJars = @(),
-    [string[]]$ObfuscateRules = @(),
-    [string]$ProGuard = '',
+    [switch]$Proguard,
+    [string[]]$ProguardJars = @(),
+    [string[]]$ProguardRules = @(),
+    [string]$ProguardPath = '',
     [switch]$EncryptStrings,
     [string[]]$EncryptJars = @()
 )

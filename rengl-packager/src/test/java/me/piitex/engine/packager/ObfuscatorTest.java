@@ -220,14 +220,14 @@ class ObfuscatorTest {
         Path input = Files.createDirectories(root.resolve("input"));
         Files.createFile(input.resolve("app.jar"));
         Map<String, String> needing = new LinkedHashMap<>();
-        needing.put("--obfuscate-jar", "app.jar");
-        needing.put("--obfuscate-rules", "rules.pro");
-        needing.put("--proguard", "proguard.jar");
+        needing.put("--proguard-jar", "app.jar");
+        needing.put("--proguard-rules", "rules.pro");
+        needing.put("--proguard-path", "proguard.jar");
         for (var option : needing.entrySet()) {
             IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, () -> Packager.run(new String[]{
                     "--name", "App", "--input", input.toString(), "--main-jar", "app.jar", "--main-class", "sample.app.Main",
                     "--modules", "java.base", "--output", root.resolve("out").toString(), option.getKey(), option.getValue()}));
-            assertTrue(refused.getMessage().contains("needs --obfuscate"), refused.getMessage());
+            assertTrue(refused.getMessage().contains("needs --proguard"), refused.getMessage());
         }
     }
 }

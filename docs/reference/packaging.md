@@ -103,18 +103,18 @@ installer=false
 | `shellVerb` | none | An Explorer right-click entry, `target\|id\|label\|args`. Give the line once per entry |
 | `documentTypes` | none | A file, relative to the project, of macOS `Info.plist` document types |
 | `output` | `dist\app-images` | Where the results go, in a folder per `version`. Keep it short |
-| `obfuscate` | `false` | `true` [renames the classes, methods and fields](#renaming-with-proguard) in your app's jar with ProGuard |
-| `obfuscateJars` | none | With `obfuscate`, other jars of yours to rename in, by file name, comma separated |
-| `obfuscateRules` | none | With `obfuscate`, ProGuard rules files of yours, comma separated, e.g. `proguard.pro` |
-| `proguard` | downloaded | With `obfuscate`, a `proguard.jar` or ProGuard folder to use instead |
+| `proguard` | `false` | `true` [renames the classes, methods and fields](#renaming-with-proguard) in your app's jar with ProGuard |
+| `proguardJars` | none | With `proguard`, other jars of yours to rename in, by file name, comma separated |
+| `proguardRules` | none | With `proguard`, ProGuard rules files of yours, comma separated, e.g. `proguard.pro` |
+| `proguardPath` | downloaded | With `proguard`, a `proguard.jar` or ProGuard folder to use instead |
 | `encryptStrings` | `false` | `true` [encrypts the string literals](#encrypting-strings) of your app's jar |
 | `encryptJars` | none | With `encryptStrings`, other jars of yours to encrypt, by file name, comma separated, e.g. `mylib-1.0.0.jar` |
-| `aidsfuscate` | `false` | `true` [hardens the control flow, constants and references](#hardening-with-aidsfuscator) of your app's jar with Aidsfuscator, beyond `obfuscate`'s renaming |
+| `aidsfuscate` | `false` | `true` [hardens the control flow, constants and references](#hardening-with-aidsfuscator) of your app's jar with Aidsfuscator, beyond `proguard`'s renaming |
 | `aidsfuscateJars` | none | With `aidsfuscate`, other jars of yours to harden, by file name, comma separated |
 | `aidsfuscator` | downloaded | With `aidsfuscate`, an `aidsfuscator.jar` or its folder to use instead |
 | `mainJar` | the jar Maven builds | Only for a project that builds more than one jar |
 
-Paths in the file (`icon`, `content`, `output`, `obfuscateRules`) are relative to the project. A line starting with `#` is a comment, and
+Paths in the file (`icon`, `content`, `output`, `proguardRules`) are relative to the project. A line starting with `#` is a comment, and
 a setting with nothing after the `=` is ignored. A misspelled setting is an error, not silently skipped. On macOS and
 Linux a `\` in a path setting is read as `/`, so a file written on Windows still works there.
 
@@ -292,16 +292,16 @@ no `--platform` it builds this computer's. Keep `--output` short: Windows paths 
 | `--installer-ui <dir>` | Like `--installer`, and the Windows setup shows a RenGL window instead of the plain Windows one. `<dir>` is `rengl-packager/target/ui-input`. See [A RenGL window for the setup](#a-rengl-window-for-the-setup) |
 | `--no-archive` | Leave the folders only; write no archives or installers |
 | `--jdk platform=path` | Use this JDK for a platform instead of downloading Corretto's modules |
-| `--obfuscate` | [Rename the classes, methods and fields](#renaming-with-proguard) of the main jar with ProGuard |
-| `--obfuscate-jar <file>`, `--obfuscate-rules <file>`, `--proguard <path>` | With `--obfuscate`: another jar to rename in, a rules file, a ProGuard of your own; see [there](#renaming-with-proguard) |
+| `--proguard` | [Rename the classes, methods and fields](#renaming-with-proguard) of the main jar with ProGuard |
+| `--proguard-jar <file>`, `--proguard-rules <file>`, `--proguard-path <path>` | With `--proguard`: another jar to rename in, a rules file, a ProGuard of your own; see [there](#renaming-with-proguard) |
 | `--encrypt-strings` | [Encrypt the string literals](#encrypting-strings) of the main jar |
 | `--encrypt-jar <file>` | With `--encrypt-strings`, another jar of yours in the input folder to encrypt; repeat for several |
-| `--aidsfuscate` | [Harden the control flow, constants and references](#hardening-with-aidsfuscator) of the main jar with Aidsfuscator, beyond `--obfuscate`'s renaming |
+| `--aidsfuscate` | [Harden the control flow, constants and references](#hardening-with-aidsfuscator) of the main jar with Aidsfuscator, beyond `--proguard`'s renaming |
 | `--aidsfuscate-jar <file>`, `--aidsfuscator <path>` | With `--aidsfuscate`: another jar to harden, an Aidsfuscator of your own; see [there](#hardening-with-aidsfuscator) |
 
 ### Renaming with ProGuard
 
-`obfuscate=true` (`-Obfuscate` for `package-app.ps1`, `--obfuscate` for the packager) renames the classes, methods and
+`proguard=true` (`-Proguard` for `package-app.ps1`, `--proguard` for the packager) renames the classes, methods and
 fields in your app's jar, so `LicenseChecker.checkExpiry()` ships as something like `a.a()` and decompiled code is hard
 to follow. It does not hide how the code works from someone patient. With [string encryption](#encrypting-strings) on
 too, renaming runs first.
@@ -309,7 +309,7 @@ too, renaming runs first.
 The work is done by [ProGuard](https://github.com/Guardsquare/proguard), which is not part of RenGL. It is licensed
 under the GPL-2.0: the packager downloads release 7.10.0 (33 MB) the first time, checks its SHA-256, keeps it in
 `~/.rengl/proguard` and runs it as a program of its own. Without internet access, unpack ProGuard yourself and set
-`proguard=` (`--proguard`) to its folder.
+`proguardPath=` (`--proguard-path`) to its folder.
 
 Only renaming is done: nothing is removed or optimized. The copies that ship are changed; your build's own jars are not.
 RenGL and third-party jars are left as they are. A signed jar is refused.
@@ -330,7 +330,7 @@ often only when that feature runs. These names are kept without you asking:
 `Class.forName("com.example.Plugin")` with the name written out is followed: the string is changed with the class.
 
 Anything else your code, a library or a data file looks up by name needs a rule. Put the rules in a file in your project
-and set `obfuscateRules=proguard.pro` (`--obfuscate-rules`). They are ordinary
+and set `proguardRules=proguard.pro` (`--proguard-rules`). They are ordinary
 [ProGuard rules](https://www.guardsquare.com/manual/configuration/usage):
 
 ```
@@ -364,9 +364,9 @@ beside the rules file) in your rules.
 
 | Option | What it does |
 |---|---|
-| `obfuscateJars` / `--obfuscate-jar` | Other jars of yours to rename in too, by file name, e.g. `mylib-1.0.0.jar` |
-| `obfuscateRules` / `--obfuscate-rules` | Rules files of yours |
-| `proguard` / `--proguard` | A `proguard.jar` or ProGuard folder to use instead of the downloaded one |
+| `proguardJars` / `--proguard-jar` | Other jars of yours to rename in too, by file name, e.g. `mylib-1.0.0.jar` |
+| `proguardRules` / `--proguard-rules` | Rules files of yours |
+| `proguardPath` / `--proguard-path` | A `proguard.jar` or ProGuard folder to use instead of the downloaded one |
 
 ### Encrypting strings
 
@@ -404,7 +404,7 @@ longer on a desktop CPU.
 
 ### Hardening with Aidsfuscator
 
-`aidsfuscate=true` (`-Aidsfuscate` for `package-app.ps1`, `--aidsfuscate` for the packager) goes beyond `obfuscate`'s
+`aidsfuscate=true` (`-Aidsfuscate` for `package-app.ps1`, `--aidsfuscate` for the packager) goes beyond `proguard`'s
 renaming: it flattens and shuffles your app's control flow, encrypts its strings and integers its own way, obfuscates
 method and field references, and adds a class-hash integrity check that breaks its own constants if the class is
 edited afterward. The copies that ship are changed; your build's own jars are not. With renaming and string encryption
@@ -622,7 +622,7 @@ lists no dependencies beyond rpm itself, like the `.deb`.
 | `'platfrom' is not a setting` (or another word) | A setting in `rengl-package.properties` is misspelled. The message lists the settings that exist |
 | `rengl-package.properties and package.cmd already exist` | An earlier RenGL's `-Init` stops here. Run the new RenGL folder's script with `-Update`, as in [Updating a project](#updating-a-project) |
 | `ProGuard failed` | Read ProGuard's warnings above it. For classes your app never uses, add `-dontwarn` lines to a [rules file](#renaming-with-proguard) |
-| The app works unpackaged but a feature fails with `obfuscate=true` | Something is looked up by a name that was changed. Keep it with a [rule](#renaming-with-proguard); `retrace` shows where it failed |
+| The app works unpackaged but a feature fails with `proguard=true` | Something is looked up by a name that was changed. Keep it with a [rule](#renaming-with-proguard); `retrace` shows where it failed |
 | `installerUi is gone` | Run [`-Update`](#updating-a-project), or delete the line |
 | `package.cmd` is not recognized | In PowerShell a file in the current folder needs `.\`: run `.\package.cmd`. Also check you are in the project's folder |
 | `package.sh: Permission denied` | The file lost its executable bit (copied from Windows, or a zip). Run `sh package.sh`, or `chmod +x package.sh` once |
@@ -681,7 +681,7 @@ arm64 image was run on a Mac and works. Not checked:
 - **Renaming with ProGuard** was tested on Windows, together with string encryption: a small app that loads a scene
   file with its own component, and the entity, widgets and 3D demos with the examples' jar renamed, which showed their
   windows. Nothing in them was clicked. A rules file, `-applymapping` and `retrace` were each tried once. Not tried: Linux
-  or macOS images, a `rengl-ui-file` layout with handlers, `obfuscateJars`, and the setup made from a renamed app.
+  or macOS images, a `rengl-ui-file` layout with handlers, `proguardJars`, and the setup made from a renamed app.
 - **Hardening with Aidsfuscator** was tested on Windows, together with renaming and string encryption: a small app with
   a class implementing an interface from a separate library jar, and the examples' jar, renamed and string-encrypted
   first, which showed its window; nothing in it was clicked. The interaction with string encryption's dynamic constants

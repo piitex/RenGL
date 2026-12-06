@@ -25,7 +25,7 @@ import java.util.zip.ZipOutputStream;
  * <p>
  * Unlike ProGuard, Aidsfuscator cannot be told to keep a name by what a class extends, implements or is annotated
  * with, so this never asks it to rename or trim a class, field or method: that stays ProGuard's job (run first, see
- * {@code --obfuscate}). Method and class salting are off too: salting a method neither this run nor ProGuard's can see
+ * {@code --proguard}). Method and class salting are off too: salting a method neither this run nor ProGuard's can see
  * called from outside (a native caller, reflection, serialization) adds a parameter to it, changing its signature
  * with nothing to warn the caller. What it adds instead, with every name, signature and modifier untouched: control
  * flow flattening and shuffling, its own string and integer encryption, reference obfuscation, and a class-hash
