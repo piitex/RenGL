@@ -123,6 +123,17 @@
 .PARAMETER EncryptJars
     With EncryptStrings: other jars of yours to encrypt, by file name. Repeat or comma separate. File setting: encryptJars.
 
+.PARAMETER Aidsfuscate
+    Go beyond Proguard's renaming with Aidsfuscator (downloaded the first time, no license published for it): flattens
+    and shuffles the app's control flow, encrypts its strings and integers its own way, obfuscates references, and
+    adds a class-hash integrity check. File setting: aidsfuscate=true.
+
+.PARAMETER AidsfuscateJars
+    With Aidsfuscate: other jars of yours to harden, by file name. Repeat or comma separate. File setting: aidsfuscateJars.
+
+.PARAMETER Aidsfuscator
+    With Aidsfuscate: an aidsfuscator.jar or its folder to use instead of downloading one. File setting: aidsfuscator.
+
 .PARAMETER Output
     Where to write, relative to the project; each version gets a folder of its own in it. Default: dist\app-images. Keep
     it short; Windows paths over about 260 characters fail. File setting: output.
@@ -153,7 +164,10 @@ param(
     [string[]]$ProguardRules = @(),
     [string]$ProguardPath = '',
     [switch]$EncryptStrings,
-    [string[]]$EncryptJars = @()
+    [string[]]$EncryptJars = @(),
+    [switch]$Aidsfuscate,
+    [string[]]$AidsfuscateJars = @(),
+    [string]$Aidsfuscator = ''
 )
 
 # Everything else happens in the packager jar (java -jar rengl-packager.jar project), which package-app.sh starts the same
