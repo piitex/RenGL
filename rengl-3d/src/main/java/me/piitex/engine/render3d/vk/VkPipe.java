@@ -3,6 +3,7 @@ package me.piitex.engine.render3d.vk;
 import me.piitex.engine.render3d.Pipeline;
 import me.piitex.engine.render3d.PipelineDesc;
 import me.piitex.engine.render3d.ShaderCompiler;
+import me.piitex.engine.render3d.VertexFormat;
 import me.piitex.engine.render3d.VertexLayout;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.*;
@@ -84,12 +85,25 @@ final class VkPipe implements Pipeline {
         return created;
     }
 
-    private static int vertexFormat(int components) {
-        return switch (components) {
-            case 1 -> VK_FORMAT_R32_SFLOAT;
-            case 2 -> VK_FORMAT_R32G32_SFLOAT;
-            case 3 -> VK_FORMAT_R32G32B32_SFLOAT;
-            default -> VK_FORMAT_R32G32B32A32_SFLOAT;
+    private static int vertexFormat(VertexFormat format) {
+        return switch (format) {
+            case FLOAT1 -> VK_FORMAT_R32_SFLOAT;
+            case FLOAT2 -> VK_FORMAT_R32G32_SFLOAT;
+            case FLOAT3 -> VK_FORMAT_R32G32B32_SFLOAT;
+            case FLOAT4 -> VK_FORMAT_R32G32B32A32_SFLOAT;
+            case UBYTE4_NORM -> VK_FORMAT_R8G8B8A8_UNORM;
+            case BYTE4_NORM -> VK_FORMAT_R8G8B8A8_SNORM;
+            case USHORT2_NORM -> VK_FORMAT_R16G16_UNORM;
+            case USHORT4_NORM -> VK_FORMAT_R16G16B16A16_UNORM;
+            case SHORT2_NORM -> VK_FORMAT_R16G16_SNORM;
+            case SHORT4_NORM -> VK_FORMAT_R16G16B16A16_SNORM;
+            case UBYTE4 -> VK_FORMAT_R8G8B8A8_UINT;
+            case USHORT2 -> VK_FORMAT_R16G16_UINT;
+            case USHORT4 -> VK_FORMAT_R16G16B16A16_UINT;
+            case UINT1 -> VK_FORMAT_R32_UINT;
+            case UINT2 -> VK_FORMAT_R32G32_UINT;
+            case UINT3 -> VK_FORMAT_R32G32B32_UINT;
+            case UINT4 -> VK_FORMAT_R32G32B32A32_UINT;
         };
     }
 
@@ -114,7 +128,7 @@ final class VkPipe implements Pipeline {
                         .inputRate(layout.rate() == VertexLayout.Rate.INSTANCE ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
                 for (VertexLayout.Attribute attribute : layout.attributes()) {
                     attributes.get(next++).location(attribute.location()).binding(binding)
-                            .format(vertexFormat(attribute.format().components)).offset(attribute.offset());
+                            .format(vertexFormat(attribute.format())).offset(attribute.offset());
                 }
             }
             VkPipelineVertexInputStateCreateInfo vertexInput = VkPipelineVertexInputStateCreateInfo.calloc(stack).sType$Default()

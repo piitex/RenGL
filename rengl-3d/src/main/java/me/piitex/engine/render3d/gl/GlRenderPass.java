@@ -147,10 +147,28 @@ final class GlRenderPass implements RenderPass {
         glBindBuffer(GL_ARRAY_BUFFER, buffer.id);
         for (VertexLayout.Attribute attribute : layout.attributes()) {
             glEnableVertexAttribArray(attribute.location());
-            glVertexAttribPointer(attribute.location(), attribute.format().components, GL_FLOAT, false,
-                    layout.stride(), base + attribute.offset());
+            VertexFormat format = attribute.format();
+            if (format.integer()) {
+                // Read as whole numbers (uint and uvec in the shader), not converted to floats.
+                glVertexAttribIPointer(attribute.location(), format.components, glType(format.type), layout.stride(),
+                        base + attribute.offset());
+            } else {
+                glVertexAttribPointer(attribute.location(), format.components, glType(format.type), format.normalized,
+                        layout.stride(), base + attribute.offset());
+            }
             if (perInstance) glVertexAttribDivisor(attribute.location(), 1);
         }
+    }
+
+    private static int glType(VertexFormat.Type type) {
+        return switch (type) {
+            case FLOAT -> GL_FLOAT;
+            case BYTE -> GL_BYTE;
+            case UNSIGNED_BYTE -> GL_UNSIGNED_BYTE;
+            case SHORT -> GL_SHORT;
+            case UNSIGNED_SHORT -> GL_UNSIGNED_SHORT;
+            case UNSIGNED_INT -> GL_UNSIGNED_INT;
+        };
     }
 
     private int mode() {

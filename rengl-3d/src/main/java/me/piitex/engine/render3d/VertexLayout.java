@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * How one vertex buffer is laid out: interleaved attributes of 32-bit floats. Each attribute has the
+ * How one vertex buffer is laid out: interleaved attributes, each of a {@link VertexFormat}. Each attribute has the
  * {@code layout(location = N)} it is read at in the vertex shader. A layout is either read once per vertex, or once per
  * instance of an instanced draw.
  */
