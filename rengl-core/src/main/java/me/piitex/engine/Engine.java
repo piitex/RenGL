@@ -97,6 +97,15 @@ public class Engine {
     private int fastFrames; // render thread: frames in a row, with vsync on, that did not wait on the display
 
     /**
+     * With vsync on under Vulkan, the least time from one frame's start to the next, as a share of a refresh. Left to the
+     * driver, frames can start in pairs, one right after the other and then a wait of two refreshes, because it lets go of
+     * swapchain images two at a time. The pictures still reach the display evenly, but the time between updates does not
+     * match, so movement judders. Under a whole refresh, so the display still sets the pace, and a frame that takes this
+     * long anyway is not delayed.
+     */
+    private static final double VULKAN_FRAME_SPACING = 0.95;
+
+    /**
      * The highest refresh rate of the connected displays, 0 if unknown. Read on the main thread, which GLFW requires.
      */
     private volatile int fastestDisplayHz;
@@ -748,7 +757,8 @@ public class Engine {
             // Vsync off: this loop is the only thing pacing frames, so hold it to maxFPS.
             // Vsync on: the display paces it, except when that isn't happening (see the constant).
             Host pacer = pacingHost();
-            WindowOptions pacing = pacer != null ? pacer.window.getWindowOptions() : live.isEmpty() ? null : live.get(0).window.getWindowOptions();
+            if (pacer == null && !live.isEmpty()) pacer = live.get(0);
+            WindowOptions pacing = pacer != null ? pacer.window.getWindowOptions() : null;
             if (!live.isEmpty() && live.stream().allMatch(h -> h.window.isMinimized())) {
                 frameLimiter.limit(MINIMIZED_FPS, false); // nothing is visible, so don't redraw at full rate
             } else if (pacing != null && pacing.getBackgroundFPS() > 0 && live.stream().noneMatch(h -> h.window.isFocused())) {
@@ -762,6 +772,10 @@ public class Engine {
                 // and the fallback lets go. At the display's rate or below it would never let go: the frames would never wait.
                 fastFrames = System.nanoTime() - now < IMPLAUSIBLY_FAST_FRAME_NANOS ? fastFrames + 1 : 0;
                 if (fastFrames >= FAST_FRAMES_BEFORE_FALLBACK) frameLimiter.limit(vsyncFallbackFps());
+                int hz = fastestDisplayHz;
+                if (pacer.backend == RenderAPI.VULKAN && hz > 0) {
+                    frameLimiter.space(now, (long) (VULKAN_FRAME_SPACING * 1_000_000_000L / hz));
+                }
             }
         }
 

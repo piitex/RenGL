@@ -200,7 +200,8 @@ public class WindowOptions {
      * Syncs frame presentation to the display's refresh rate (default on). While on, the frame rate follows the
      * display and {@link #setMaxFPS} is not consulted. While off, the loop runs at {@code maxFPS}. Where vsync is on but
      * the display does not make the frames wait (some drivers, with the window covered), the loop holds itself to a
-     * quarter above the fastest display's rate instead of spinning.
+     * quarter above the fastest display's rate instead of spinning. Under Vulkan, frames also start at least 95% of a
+     * refresh of the fastest display apart, so they don't come in pairs.
      * The render loop picks up a change on the next frame.
      */
     public WindowOptions setVsync(boolean vsync) {

@@ -1,5 +1,6 @@
 package me.piitex.engine;
 
+import java.time.Duration;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -20,6 +21,11 @@ final class FrameLimiter {
      * How long before the deadline to stop sleeping and start spinning.
      */
     private static final long SPIN_NANOS = 2_000_000L;
+
+    /**
+     * The same for {@link #space}, which runs every frame under vsync and so has to cost less.
+     */
+    private static final long SPACE_SPIN_NANOS = 1_000_000L;
 
     private long deadline = 0L;
 
@@ -58,6 +64,26 @@ final class FrameLimiter {
                 LockSupport.parkNanos(remaining - SPIN_NANOS);
             } else {
                 Thread.onSpinWait();
+            }
+        }
+    }
+
+    /**
+     * Blocks until {@code nanos} have passed since {@code start}, a {@link System#nanoTime} reading: a least spacing
+     * between two frames, which leaves the deadline of {@link #limit} alone.
+     */
+    void space(long start, long nanos) {
+        long remaining;
+        while ((remaining = start + nanos - System.nanoTime()) > 0) {
+            if (remaining <= SPACE_SPIN_NANOS) {
+                Thread.onSpinWait();
+                continue;
+            }
+            try {
+                Thread.sleep(Duration.ofNanos(remaining - SPACE_SPIN_NANOS)); // on Windows, wakes closer than parking does
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
             }
         }
     }

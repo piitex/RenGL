@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rengl-core`: with vsync on, Vulkan frames could start in uneven pairs, one right after the other and then a long wait, which made movement judder.
 - `rengl-3d`: `TextureOptions` picks nearest or linear filtering, the mipmap mode and the wrapping of a texture (`GpuDevice.createTexture`). Textures made without it are as before. See [Textures](docs/3d/custom-rendering.md#textures).
 - `rengl-3d`: array textures for `sampler2DArray` shaders (`GpuDevice.createTextureArray`, `maxTextureLayers`), with `GpuTexture.updateLayer` to replace one layer. See [Array textures](docs/3d/custom-rendering.md#array-textures).
 - `rengl-3d`: compact vertex formats: normalized bytes and shorts, and unsigned integers (`VertexFormat`). Code that switches over every `VertexFormat` needs the new cases.
