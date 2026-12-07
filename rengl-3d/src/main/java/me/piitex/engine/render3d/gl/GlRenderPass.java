@@ -12,6 +12,7 @@ import static org.lwjgl.opengl.GL30C.*;
 import static org.lwjgl.opengl.GL31C.GL_UNIFORM_BUFFER;
 import static org.lwjgl.opengl.GL31C.glDrawArraysInstanced;
 import static org.lwjgl.opengl.GL31C.glDrawElementsInstanced;
+import static org.lwjgl.opengl.GL33C.glBindSampler;
 import static org.lwjgl.opengl.GL33C.glVertexAttribDivisor;
 import static org.lwjgl.opengl.GL31C.glBindBufferBase;
 
@@ -113,6 +114,8 @@ final class GlRenderPass implements RenderPass {
         GlTexture gl = (GlTexture) texture;
         glActiveTexture(GL_TEXTURE0 + binding);
         glBindTexture(gl.target, gl.id);
+        // Skia leaves sampler objects on the units it used, and one would override the texture's own filtering and wrapping.
+        glBindSampler(binding, 0);
     }
 
     /**
