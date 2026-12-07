@@ -24,6 +24,9 @@ A `GpuDevice` is the layer's view of the GPU. You never create one: a viewport h
 | `createDynamicBuffer(BufferType, long size)` | A buffer you replace every frame with `update` |
 | `createTexture(width, height, ByteBuffer rgba)` | RGBA8, tightly packed, **top row first**. Sampled with linear filtering and repeat wrapping |
 | `createTexture(width, height, ByteBuffer rgba, boolean mipmaps)` | The same, and with `true` it also makes the smaller copies of the picture and filters between them (trilinear), so it doesn't shimmer when small on screen. A third more memory; `mipLevels()` tells how many there are |
+| `createTexture(width, height, ByteBuffer rgba, TextureOptions)` | The same with your choice of filtering and wrapping. See [Textures](#textures) |
+| `createTextureArray(width, height, ByteBuffer[] layers, TextureOptions)` (or `boolean mipmaps`) | Several pictures of one size in one texture, for a `sampler2DArray`. See [Array textures](#array-textures) |
+| `maxTextureLayers()` | The most layers an array texture can have on this GPU, at least 256 |
 | `createCubeTexture(size, ByteBuffer[] faces, boolean mipmaps)` | A cube map from six square RGBA8 faces (+X, -X, +Y, -Y, +Z, -Z, top row first), for a `samplerCube`: a sky, a reflection |
 | `maxAnisotropy()` | The anisotropic filtering level mipmapped textures use, up to 8 (`1` when the GPU has none). The system property `rengl.3d.anisotropy` overrides it |
 | `createPipeline(PipelineDesc)` | Shaders plus fixed-function state |
@@ -59,6 +62,46 @@ a new frame has begun.
 
 Allocate your `ByteBuffer`s with `MemoryUtil.memAlloc(size).order(ByteOrder.nativeOrder())` and free them with
 `MemoryUtil.memFree`.
+
+### Textures
+
+A texture made without options is filtered linearly and repeats. `TextureOptions` changes that:
+
+```java nocompile
+GpuTexture block = device.createTexture(16, 16, rgba, TextureOptions.nearest(true));   // sharp pixels, mipmapped
+GpuTexture sign = device.createTexture(64, 32, rgba,
+        TextureOptions.linear(false).withWrap(TextureOptions.Wrap.CLAMP_TO_EDGE));
+```
+
+`TextureOptions.linear(mipmaps)` is the default behaviour. `TextureOptions.nearest(mipmaps)` keeps hard edged pixels and,
+with mipmaps, still blends the two closest levels. The `with...` methods return a changed copy:
+
+| Method | Values |
+|---|---|
+| `withMagFilter` | `NEAREST` or `LINEAR`, for a texture drawn larger than it is |
+| `withMinFilter` | `NEAREST` or `LINEAR`, for a texture drawn smaller |
+| `withMipFilter` | `NONE` (no mipmaps), `NEAREST` (one level) or `LINEAR` (blend two levels) |
+| `withWrap` | `REPEAT`, `MIRRORED_REPEAT` or `CLAMP_TO_EDGE` |
+| `withAnisotropic` | Anisotropic filtering of a mipmapped texture. On for `linear`, off for `nearest`, because a driver may smooth the pixels together where it applies |
+
+### Array textures
+
+An array texture holds many pictures of one size, such as the tiles of a block world. Unlike an atlas, a layer never
+bleeds into its neighbours, mipmaps included, and each layer wraps on its own, so one quad can repeat a tile across it.
+
+```java nocompile
+GpuTexture tiles = device.createTextureArray(16, 16, pictures, TextureOptions.nearest(true));  // ByteBuffer[] pictures
+pass.bindTexture(1, tiles);
+```
+
+```glsl
+layout(set = 0, binding = 1) uniform sampler2DArray tiles;
+// ...
+outColor = texture(tiles, vec3(uv, layer));   // layer counts from 0
+```
+
+`tiles.updateLayer(layer, rgba)` replaces one picture and its mipmaps and leaves the others alone, for animated water or
+lava. `layers()` says how many there are. `update` is for ordinary textures only. Array textures are RGBA8.
 
 ## Shaders
 
@@ -102,8 +145,21 @@ methods return a changed copy:
 | `withDepthWrite(boolean)` | Write to the depth buffer (default `true`). Off still tests against it; blended geometry usually turns it off |
 | `withFrontClockwise(boolean)` | Treat clockwise triangles as the front instead (default `false`). For geometry that was mirrored by a negative scale |
 
-`VertexLayout.of(formats...)` describes one interleaved vertex buffer of 32-bit floats. `VertexFormat` is `FLOAT1` to
-`FLOAT4`; the attribute's position in the list is its `layout(location = N)`, and `stride()` is computed.
+`VertexLayout.of(formats...)` describes one interleaved vertex buffer. The attribute's position in the list is its
+`layout(location = N)`, and `stride()` is computed.
+
+| `VertexFormat` | Bytes | Shader type |
+|---|---|---|
+| `FLOAT1` to `FLOAT4` | 4 to 16 | `float`, `vec2` to `vec4` |
+| `UBYTE4_NORM`, `BYTE4_NORM` | 4 | `vec4`, 0 to 1 or -1 to 1: colours, normals |
+| `USHORT2_NORM`, `SHORT2_NORM` | 4 | `vec2`, 0 to 1 or -1 to 1: texture coordinates |
+| `USHORT4_NORM`, `SHORT4_NORM` | 8 | `vec4` |
+| `UBYTE4` | 4 | `uvec4` |
+| `USHORT2`, `USHORT4` | 4, 8 | `uvec2`, `uvec4` |
+| `UINT1` to `UINT4` | 4 to 16 | `uint`, `uvec2` to `uvec4`: packed data |
+
+Every format is a multiple of four bytes, so they can be mixed in any order without padding. Write the buffer in native
+byte order. A shader input must be of the matching kind: an integer format read into a `vec4` gives garbage.
 
 ### Instancing
 
@@ -311,8 +367,12 @@ Run it with `-XstartOnFirstThread` on macOS. The same content works behind the w
 ## Limits
 
 - Triangles only, with 32-bit indices, up to 16 vertex attributes, and no push constants.
-- Textures are RGBA8 with linear filtering and repeat wrapping (clamping for cube maps and sampled targets), mipmapped
-  and anisotropic only if you ask for mipmaps; there is no way to pick a sampler or a texture format.
+- Textures you upload are RGBA8, apart from `createHdrTexture`'s 16-bit floats; there is no other choice of format.
+  Filtering and wrapping can be chosen for 2D and array textures only: HDR textures are linear and repeating, cube maps
+  and sampled targets clamp.
+- Mipmaps are made for you by averaging; you can't supply your own levels. Cut-out textures such as leaves get thinner
+  with distance.
+- Array textures are for your own shaders: a `Scene3D` material does not take one.
 - On Vulkan, a frame that binds different resources very often keeps allocating descriptor sets; there is no hard
   ceiling, but thousands of draws with different textures cost CPU. Draw instances in one call instead.
 - Buffers and textures made in the middle of a Vulkan frame are uploaded with that frame's commands and don't stall it;

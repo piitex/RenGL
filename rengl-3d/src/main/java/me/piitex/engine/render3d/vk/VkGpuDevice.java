@@ -74,6 +74,9 @@ public final class VkGpuDevice implements GpuDevice {
      * Samplers for render targets that are read as textures: clamped to the edge, nearest or linear.
      */
     final long clampNearestSampler, clampLinearSampler;
+    /** The samplers of textures made with {@link TextureOptions}, made as they are first asked for. */
+    private final java.util.Map<TextureOptions, Long> optionSamplers = new java.util.HashMap<>();
+    private final int maxTextureLayers;
     private final int maxAnisotropy;
     /**
      * Whether the colour format can be shrunk by {@code vkCmdBlitImage}, which is how mipmaps are made.
@@ -153,6 +156,7 @@ public final class VkGpuDevice implements GpuDevice {
             int most = 1;
             for (int n = 2; n <= 8; n *= 2) if ((supported & n) != 0) most = n; // VK_SAMPLE_COUNT_n_BIT is n
             maxSamples = most;
+            maxTextureLayers = properties.limits().maxImageArrayLayers();
             VkPhysicalDeviceFeatures features = VkPhysicalDeviceFeatures.calloc(stack);
             vkGetPhysicalDeviceFeatures(physical, features);
             // The window's context turns on every feature the GPU has, so reported support is enabled support.
@@ -192,10 +196,36 @@ public final class VkGpuDevice implements GpuDevice {
         }
     }
 
+    /**
+     * The sampler for a texture made with these options.
+     */
+    private long samplerFor(TextureOptions options) {
+        if (options.equals(TextureOptions.linear(options.mipmaps()))) return sampler;
+        return optionSamplers.computeIfAbsent(options, o -> {
+            int address = switch (o.wrap()) {
+                case REPEAT -> VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                case MIRRORED_REPEAT -> VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+                case CLAMP_TO_EDGE -> VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            };
+            try (MemoryStack stack = stackPush()) {
+                return createSampler(stack,
+                        o.magFilter() == TextureOptions.Filter.LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                        o.minFilter() == TextureOptions.Filter.LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
+                        o.mipFilter() == TextureOptions.MipFilter.LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST,
+                        address, o.mipmaps() && o.anisotropic() ? maxAnisotropy : 1);
+            }
+        });
+    }
+
     private long createSampler(MemoryStack stack, int filter, int address, int anisotropy) {
+        return createSampler(stack, filter, filter,
+                filter == VK_FILTER_LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST, address, anisotropy);
+    }
+
+    private long createSampler(MemoryStack stack, int magFilter, int minFilter, int mipmapMode, int address, int anisotropy) {
         VkSamplerCreateInfo info = VkSamplerCreateInfo.calloc(stack).sType$Default()
-                .magFilter(filter).minFilter(filter)
-                .mipmapMode(filter == VK_FILTER_LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST)
+                .magFilter(magFilter).minFilter(minFilter)
+                .mipmapMode(mipmapMode)
                 .addressModeU(address).addressModeV(address).addressModeW(address)
                 .anisotropyEnable(anisotropy > 1).maxAnisotropy(anisotropy)
                 .maxLod(VK_LOD_CLAMP_NONE)
@@ -314,7 +344,27 @@ public final class VkGpuDevice implements GpuDevice {
 
     @Override
     public GpuTexture createTexture(int width, int height, ByteBuffer rgba, boolean mipmaps) {
-        return new VkTex(this, width, height, 1, new ByteBuffer[]{rgba}, mipmaps && canBlitColor);
+        return new VkTex(this, width, height, new ByteBuffer[]{rgba}, VK_IMAGE_VIEW_TYPE_2D, mipmaps && canBlitColor, sampler);
+    }
+
+    @Override
+    public GpuTexture createTexture(int width, int height, ByteBuffer rgba, TextureOptions options) {
+        return new VkTex(this, width, height, new ByteBuffer[]{rgba}, VK_IMAGE_VIEW_TYPE_2D,
+                options.mipmaps() && canBlitColor, samplerFor(options));
+    }
+
+    @Override
+    public GpuTexture createTextureArray(int width, int height, ByteBuffer[] layers, TextureOptions options) {
+        if (layers.length < 1 || layers.length > maxTextureLayers) {
+            throw new IllegalArgumentException("An array texture has 1 to " + maxTextureLayers + " layers, not " + layers.length);
+        }
+        return new VkTex(this, width, height, layers, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                options.mipmaps() && canBlitColor, samplerFor(options));
+    }
+
+    @Override
+    public int maxTextureLayers() {
+        return maxTextureLayers;
     }
 
     @Override
@@ -325,7 +375,8 @@ public final class VkGpuDevice implements GpuDevice {
         try {
             for (int i = 0; i < count; i++) halves.putShort(Float.floatToFloat16(Math.min(rgba.get(rgba.position() + i), 65504f)));
             halves.flip();
-            return new VkTex(this, width, height, 1, new ByteBuffer[]{halves}, mipmaps && canBlitHdr, HDR_FORMAT, 8);
+            return new VkTex(this, width, height, new ByteBuffer[]{halves}, VK_IMAGE_VIEW_TYPE_2D, mipmaps && canBlitHdr,
+                    sampler, HDR_FORMAT, 8);
         } finally {
             org.lwjgl.system.MemoryUtil.memFree(halves);
         }
@@ -334,7 +385,7 @@ public final class VkGpuDevice implements GpuDevice {
     @Override
     public GpuTexture createCubeTexture(int size, ByteBuffer[] faces, boolean mipmaps) {
         if (faces.length != 6) throw new IllegalArgumentException("A cube texture needs six faces");
-        return new VkTex(this, size, size, 6, faces, mipmaps && canBlitColor);
+        return new VkTex(this, size, size, faces, VK_IMAGE_VIEW_TYPE_CUBE, mipmaps && canBlitColor, sampler);
     }
 
     @Override
@@ -556,6 +607,8 @@ public final class VkGpuDevice implements GpuDevice {
         for (long renderPass : renderPasses.values()) vkDestroyRenderPass(device, renderPass, null);
         renderPasses.clear();
         vkDestroySampler(device, sampler, null);
+        for (long optionSampler : optionSamplers.values()) vkDestroySampler(device, optionSampler, null);
+        optionSamplers.clear();
         vkDestroySampler(device, clampNearestSampler, null);
         vkDestroySampler(device, clampLinearSampler, null);
         for (int i = 0; i < FRAMES; i++) {
@@ -694,16 +747,17 @@ public final class VkGpuDevice implements GpuDevice {
     }
 
     Alloc createImage(int width, int height, int format, int usage, int mipLevels, int samples) {
-        return createImage(width, height, format, usage, mipLevels, samples, 1);
+        return createImage(width, height, format, usage, mipLevels, samples, 1, false);
     }
 
     /**
-     * @param layers 1 for an ordinary image, 6 for a cube map
+     * @param layers 1 for an ordinary image, 6 for a cube map, any number for an array texture
+     * @param cube   whether a cube map view will be made of its six layers
      */
-    Alloc createImage(int width, int height, int format, int usage, int mipLevels, int samples, int layers) {
+    Alloc createImage(int width, int height, int format, int usage, int mipLevels, int samples, int layers, boolean cube) {
         try (MemoryStack stack = stackPush()) {
             VkImageCreateInfo info = VkImageCreateInfo.calloc(stack).sType$Default()
-                    .flags(layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0)
+                    .flags(cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0)
                     .imageType(VK_IMAGE_TYPE_2D).format(format)
                     .extent(e -> e.width(width).height(height).depth(1))
                     .mipLevels(mipLevels).arrayLayers(layers).samples(samples)
@@ -722,13 +776,13 @@ public final class VkGpuDevice implements GpuDevice {
     }
 
     long createImageView(long image, int format, int aspect, int levels) {
-        return createImageView(image, format, aspect, levels, 1);
+        return createImageView(image, format, aspect, levels, 1, VK_IMAGE_VIEW_TYPE_2D);
     }
 
-    long createImageView(long image, int format, int aspect, int levels, int layers) {
+    long createImageView(long image, int format, int aspect, int levels, int layers, int viewType) {
         try (MemoryStack stack = stackPush()) {
             VkImageViewCreateInfo info = VkImageViewCreateInfo.calloc(stack).sType$Default()
-                    .image(image).viewType(layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D).format(format)
+                    .image(image).viewType(viewType).format(format)
                     .subresourceRange(r -> r.aspectMask(aspect).levelCount(levels).layerCount(layers));
             LongBuffer out = stack.mallocLong(1);
             check(vkCreateImageView(device, info, null, out), "create an image view");
@@ -757,13 +811,19 @@ public final class VkGpuDevice implements GpuDevice {
 
     void barrier(VkCommandBuffer cmd, long image, int aspect, int oldLayout, int newLayout,
                  int srcStage, int dstStage, int srcAccess, int dstAccess, int baseMip, int levels, int layers) {
+        barrier(cmd, image, aspect, oldLayout, newLayout, srcStage, dstStage, srcAccess, dstAccess, baseMip, levels, 0, layers);
+    }
+
+    void barrier(VkCommandBuffer cmd, long image, int aspect, int oldLayout, int newLayout,
+                 int srcStage, int dstStage, int srcAccess, int dstAccess, int baseMip, int levels, int baseLayer, int layers) {
         try (MemoryStack stack = stackPush()) {
             VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack).sType$Default()
                     .srcAccessMask(srcAccess).dstAccessMask(dstAccess)
                     .oldLayout(oldLayout).newLayout(newLayout)
                     .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                     .image(image)
-                    .subresourceRange(r -> r.aspectMask(aspect).baseMipLevel(baseMip).levelCount(levels).layerCount(layers));
+                    .subresourceRange(r -> r.aspectMask(aspect).baseMipLevel(baseMip).levelCount(levels)
+                            .baseArrayLayer(baseLayer).layerCount(layers));
             vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, null, null, barrier);
         }
     }

@@ -24,6 +24,7 @@ public final class GlDevice implements GpuDevice {
     private final String name;
     private final LongSupplier frames;
     private final int maxSamples;
+    private final int maxTextureLayers;
     private final float anisotropy;
 
     /**
@@ -39,6 +40,7 @@ public final class GlDevice implements GpuDevice {
         name = glGetString(GL_RENDERER);
         vertexArray = glGenVertexArrays();
         maxSamples = floorPowerOfTwo(Math.min(8, Math.max(1, glGetInteger(GL_MAX_SAMPLES))));
+        maxTextureLayers = glGetInteger(org.lwjgl.opengl.GL30C.GL_MAX_ARRAY_TEXTURE_LAYERS);
         float supported = 1f;
         if (GL.getCapabilities().GL_EXT_texture_filter_anisotropic) {
             supported = glGetFloat(org.lwjgl.opengl.EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
@@ -81,7 +83,25 @@ public final class GlDevice implements GpuDevice {
 
     @Override
     public GpuTexture createTexture(int width, int height, ByteBuffer rgba, boolean mipmaps) {
-        return new GlTexture(width, height, rgba, mipmaps, anisotropy);
+        return new GlTexture(width, height, rgba, TextureOptions.linear(mipmaps), anisotropy);
+    }
+
+    @Override
+    public GpuTexture createTexture(int width, int height, ByteBuffer rgba, TextureOptions options) {
+        return new GlTexture(width, height, rgba, options, anisotropy);
+    }
+
+    @Override
+    public GpuTexture createTextureArray(int width, int height, ByteBuffer[] layers, TextureOptions options) {
+        if (layers.length < 1 || layers.length > maxTextureLayers) {
+            throw new IllegalArgumentException("An array texture has 1 to " + maxTextureLayers + " layers, not " + layers.length);
+        }
+        return new GlTexture(width, height, layers, options, anisotropy);
+    }
+
+    @Override
+    public int maxTextureLayers() {
+        return maxTextureLayers;
     }
 
     @Override

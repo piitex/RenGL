@@ -58,6 +58,41 @@ public interface GpuDevice extends AutoCloseable {
     GpuTexture createTexture(int width, int height, ByteBuffer rgba, boolean mipmaps);
 
     /**
+     * A texture sampled the way {@code options} say: nearest or linear filtering, with or without mipmaps, and a choice
+     * of wrapping. The pixels are given as for {@link #createTexture(int, int, ByteBuffer, boolean)}.
+     */
+    default GpuTexture createTexture(int width, int height, ByteBuffer rgba, TextureOptions options) {
+        throw new UnsupportedOperationException("This device has no texture options");
+    }
+
+    /**
+     * A 2D array texture with smooth filtering and repeat wrapping. See
+     * {@link #createTextureArray(int, int, ByteBuffer[], TextureOptions)}.
+     */
+    default GpuTexture createTextureArray(int width, int height, ByteBuffer[] layers, boolean mipmaps) {
+        return createTextureArray(width, height, layers, TextureOptions.linear(mipmaps));
+    }
+
+    /**
+     * Several pictures of one size in a single texture, read in a shader with a {@code sampler2DArray} and
+     * {@code texture(name, vec3(u, v, layer))}. Unlike the tiles of an atlas, the layers never bleed into each other, in
+     * the smaller mipmap levels either, and each one wraps on its own.
+     *
+     * @param layers the pictures, each {@code width * height * 4} bytes of RGBA8, top row first. At least one, at most
+     *               {@link #maxTextureLayers()}
+     */
+    default GpuTexture createTextureArray(int width, int height, ByteBuffer[] layers, TextureOptions options) {
+        throw new UnsupportedOperationException("This device has no array textures");
+    }
+
+    /**
+     * The most layers {@link #createTextureArray} takes on this GPU: at least 256 where there are array textures.
+     */
+    default int maxTextureLayers() {
+        return 0;
+    }
+
+    /**
      * A texture of linear light with a range far beyond white, for a sky with a real sun in it. Four channels of 16-bit
      * floats (values up to 65504), whole picture top row first, repeat wrapping, smoothly filtered.
      *

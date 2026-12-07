@@ -1,20 +1,27 @@
 package me.piitex.engine.render3d.gl;
 
 import me.piitex.engine.render3d.GpuTexture;
+import me.piitex.engine.render3d.TextureOptions;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL;
 
 import java.nio.ByteBuffer;
+import java.util.Objects;
 
 import static org.lwjgl.opengl.GL11C.*;
 import static org.lwjgl.opengl.GL12C.GL_CLAMP_TO_EDGE;
+import static org.lwjgl.opengl.GL12C.GL_UNPACK_IMAGE_HEIGHT;
+import static org.lwjgl.opengl.GL12C.glTexImage3D;
+import static org.lwjgl.opengl.GL12C.glTexSubImage3D;
 import static org.lwjgl.opengl.GL13C.*;
-import static org.lwjgl.opengl.GL30C.glGenerateMipmap;
+import static org.lwjgl.opengl.GL14C.GL_MIRRORED_REPEAT;
+import static org.lwjgl.opengl.GL30C.*;
 
 final class GlTexture implements GpuTexture {
     private final int width, height, mipLevels;
+    private int layers = 1;
     /**
-     * {@code GL_TEXTURE_2D} or {@code GL_TEXTURE_CUBE_MAP}.
+     * {@code GL_TEXTURE_2D}, {@code GL_TEXTURE_2D_ARRAY} or {@code GL_TEXTURE_CUBE_MAP}.
      */
     final int target;
     private final boolean owned;
@@ -22,27 +29,69 @@ final class GlTexture implements GpuTexture {
     int id;
 
     /**
-     * A 2D texture with repeat wrapping.
+     * A 2D texture.
      */
-    GlTexture(int width, int height, ByteBuffer rgba, boolean mipmaps, float anisotropy) {
+    GlTexture(int width, int height, ByteBuffer rgba, TextureOptions options, float anisotropy) {
         if (rgba.remaining() < width * height * 4) throw new IllegalArgumentException("Not enough pixel data");
         this.width = width;
         this.height = height;
         this.target = GL_TEXTURE_2D;
         this.owned = true;
-        this.mipLevels = mipmaps ? 32 - Integer.numberOfLeadingZeros(Math.max(width, height)) : 1;
+        this.mipLevels = options.mipmaps() ? 32 - Integer.numberOfLeadingZeros(Math.max(width, height)) : 1;
         id = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, id);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        if (mipmaps) glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        if (mipmaps) applyAnisotropy(GL_TEXTURE_2D, anisotropy);
+        if (options.mipmaps()) glGenerateMipmap(GL_TEXTURE_2D);
+        applyOptions(GL_TEXTURE_2D, options, anisotropy);
         glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
+    /**
+     * A 2D array texture, one buffer for each layer.
+     */
+    GlTexture(int width, int height, ByteBuffer[] pictures, TextureOptions options, float anisotropy) {
+        for (ByteBuffer picture : pictures) {
+            if (picture.remaining() < width * height * 4) throw new IllegalArgumentException("Not enough pixel data");
+        }
+        this.width = width;
+        this.height = height;
+        this.layers = pictures.length;
+        this.target = GL_TEXTURE_2D_ARRAY;
+        this.owned = true;
+        this.mipLevels = options.mipmaps() ? 32 - Integer.numberOfLeadingZeros(Math.max(width, height)) : 1;
+        id = glGenTextures();
+        glBindTexture(GL_TEXTURE_2D_ARRAY, id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, width, height, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, (ByteBuffer) null);
+        for (int layer = 0; layer < layers; layer++) {
+            glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, width, height, 1, GL_RGBA, GL_UNSIGNED_BYTE, pictures[layer]);
+        }
+        if (options.mipmaps()) glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+        applyOptions(GL_TEXTURE_2D_ARRAY, options, anisotropy);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    }
+
+    private static void applyOptions(int target, TextureOptions options, float anisotropy) {
+        boolean linearMin = options.minFilter() == TextureOptions.Filter.LINEAR;
+        int min = switch (options.mipFilter()) {
+            case NONE -> linearMin ? GL_LINEAR : GL_NEAREST;
+            case NEAREST -> linearMin ? GL_LINEAR_MIPMAP_NEAREST : GL_NEAREST_MIPMAP_NEAREST;
+            case LINEAR -> linearMin ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR;
+        };
+        int wrap = switch (options.wrap()) {
+            case REPEAT -> GL_REPEAT;
+            case MIRRORED_REPEAT -> GL_MIRRORED_REPEAT;
+            case CLAMP_TO_EDGE -> GL_CLAMP_TO_EDGE;
+        };
+        glTexParameteri(target, GL_TEXTURE_MIN_FILTER, min);
+        glTexParameteri(target, GL_TEXTURE_MAG_FILTER, options.magFilter() == TextureOptions.Filter.LINEAR ? GL_LINEAR : GL_NEAREST);
+        glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap);
+        glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap);
+        if (options.mipmaps() && options.anisotropic()) applyAnisotropy(target, anisotropy);
     }
 
     /**
@@ -122,6 +171,58 @@ final class GlTexture implements GpuTexture {
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
         if (mipLevels > 1) glGenerateMipmap(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, previous);
+    }
+
+    @Override
+    public void updateLayer(int layer, ByteBuffer rgba) {
+        Objects.checkIndex(layer, layers);
+        if (target != GL_TEXTURE_2D_ARRAY) {
+            update(rgba);
+            return;
+        }
+        if (id == 0) throw new IllegalStateException("The texture is closed");
+        if (rgba.remaining() < width * height * 4) throw new IllegalArgumentException("Not enough pixel data");
+        int previous = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_UNPACK_IMAGE_HEIGHT, 0);
+        glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, width, height, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, previous);
+        if (mipLevels > 1) shrinkLayer(layer);
+    }
+
+    /**
+     * Remakes one layer's smaller levels by shrinking each into the next. {@code glGenerateMipmap} would redo every
+     * layer of the array.
+     */
+    private void shrinkLayer(int layer) {
+        int previousRead = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        int previousDraw = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+        boolean scissor = glIsEnabled(GL_SCISSOR_TEST); // a blit is clipped by it
+        glDisable(GL_SCISSOR_TEST);
+        int read = glGenFramebuffers(), draw = glGenFramebuffers();
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+        int w = width, h = height;
+        for (int level = 1; level < mipLevels; level++) {
+            int nextW = Math.max(1, w / 2), nextH = Math.max(1, h / 2);
+            glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, id, level - 1, layer);
+            glFramebufferTextureLayer(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, id, level, layer);
+            glBlitFramebuffer(0, 0, w, h, 0, 0, nextW, nextH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            w = nextW;
+            h = nextH;
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, previousDraw);
+        glDeleteFramebuffers(read);
+        glDeleteFramebuffers(draw);
+        if (scissor) glEnable(GL_SCISSOR_TEST);
+    }
+
+    @Override
+    public int layers() {
+        return layers;
     }
 
     static void applyAnisotropy(int target, float level) {

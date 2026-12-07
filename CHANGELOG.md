@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `rengl-3d`: `TextureOptions` picks nearest or linear filtering, the mipmap mode and the wrapping of a texture (`GpuDevice.createTexture`). Textures made without it are as before. See [Textures](docs/3d/custom-rendering.md#textures).
+- `rengl-3d`: array textures for `sampler2DArray` shaders (`GpuDevice.createTextureArray`, `maxTextureLayers`), with `GpuTexture.updateLayer` to replace one layer. See [Array textures](docs/3d/custom-rendering.md#array-textures).
+- `rengl-3d`: compact vertex formats: normalized bytes and shorts, and unsigned integers (`VertexFormat`). Code that switches over every `VertexFormat` needs the new cases.
+- `rengl-3d`: on OpenGL, a texture could be sampled with filtering and wrapping the interface drawing had left behind instead of its own.
 - Popup menus look softer: 12 point corners, more padding, a soft shadow, smaller muted shortcuts, separators lined up with the labels, and a short fade in. `PopupMenu` gains `setCornerRadius`, `setPadding`, `setIconColor`, `setShortcutColor`, `setShadow` and `setFadeSeconds`; `MenuItem` gains `header`, `setDestructive`, `setColor` and `setHighlightColor`. See [Menus](docs/input/menus.md#look).
 - Dropdown and combo box lists have rounded rows, padding, a 4 point gap under the field, a shadow, a fade in and a tick on the selected item. An open list is 10 points taller than its rows, which matters to code that works out where a row is.
 - Tooltips are rounder and roomier, with a shadow and a fade in. Toasts use the same soft shadow.
