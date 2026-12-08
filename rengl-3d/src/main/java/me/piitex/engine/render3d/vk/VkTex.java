@@ -83,14 +83,13 @@ final class VkTex implements GpuTexture {
                     VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
                     0, mipLevels, layers);
             try (MemoryStack stack = stackPush()) {
-                VkBufferImageCopy.Buffer regions = VkBufferImageCopy.calloc(layers, stack);
-                for (int layer = 0; layer < layers; layer++) {
-                    final int l = layer;
-                    regions.get(layer).bufferOffset(bytes * layer)
-                            .imageSubresource(s -> s.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseArrayLayer(l).layerCount(1))
-                            .imageExtent(e -> e.width(width).height(height).depth(1));
-                }
-                vkCmdCopyBufferToImage(cmd, staging.handle(), image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions);
+                // One region for all the layers, which lie back to back in the staging buffer. A region for each would
+                // outgrow the stack at about 1,170 layers.
+                VkBufferImageCopy.Buffer region = VkBufferImageCopy.calloc(1, stack);
+                region.get(0).bufferOffset(0)
+                        .imageSubresource(s -> s.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseArrayLayer(0).layerCount(layers))
+                        .imageExtent(e -> e.width(width).height(height).depth(1));
+                vkCmdCopyBufferToImage(cmd, staging.handle(), image.handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region);
             }
             if (mipLevels > 1) generateMipmaps(cmd, 0, layers);
             else toShaderRead(cmd, 0, 1, 0, layers);

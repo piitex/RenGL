@@ -70,6 +70,7 @@ class TextureFormatGpuTest {
             recorder.guard("wrapping", () -> wrapping(device, recorder));
             recorder.guard("mipmaps", () -> mipmaps(device, recorder));
             recorder.guard("array textures", () -> arrays(device, recorder));
+            recorder.guard("many layers", () -> manyLayers(device, recorder));
             recorder.guard("vertex formats", () -> vertexFormats(device, recorder));
         });
         boolean usable = run.available() && run.api() == api;
@@ -189,6 +190,34 @@ class TextureFormatGpuTest {
         for (ByteBuffer layer : flat) MemoryUtil.memFree(layer);
         expectThrows(recorder, "no layers", IllegalArgumentException.class,
                 () -> device.createTextureArray(4, 4, new ByteBuffer[0], false));
+    }
+
+    /**
+     * As many layers as a large block set: more than fit when each needs its own struct on LWJGL's 64 KB stack.
+     */
+    private static void manyLayers(GpuDevice device, GpuHarness.Recorder recorder) {
+        int count = Math.min(device.maxTextureLayers(), 2048);
+        ByteBuffer[] data = new ByteBuffer[count];
+        for (int i = 0; i < count; i++) data[i] = solid(4, 4, layerColor(i));
+        try (GpuTexture array = device.createTextureArray(4, 4, data, TextureOptions.nearest(true))) {
+            recorder.check("many layers: shape", array.layers() == count, array.layers() + " of " + count);
+            for (int layer : new int[]{0, 1, 1170, 1171, count - 1}) {
+                if (layer >= count) continue;
+                for (float lod : new float[]{0f, 2f}) {
+                    expect(recorder, "many layers: layer " + layer + ", lod " + lod,
+                            sample(device, ARRAY_FRAGMENT, array, 8, 0f, 1f, layer, lod, 4)[0], layerColor(layer));
+                }
+            }
+        } finally {
+            for (ByteBuffer layer : data) MemoryUtil.memFree(layer);
+        }
+    }
+
+    /**
+     * A colour of its own for each of 2048 layers, far enough from the others to tell apart.
+     */
+    private static int layerColor(int layer) {
+        return (layer % 8) * 32 << 16 | (layer / 8 % 8) * 32 << 8 | (layer / 64 % 32) * 8;
     }
 
     private static void vertexFormats(GpuDevice device, GpuHarness.Recorder recorder) {
