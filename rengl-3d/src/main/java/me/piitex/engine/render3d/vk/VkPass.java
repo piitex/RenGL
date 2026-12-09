@@ -27,6 +27,7 @@ final class VkPass implements RenderPass {
     private VkPipe pipeline;
     private boolean descriptorsDirty;
     private boolean ended;
+    private final int timing;
 
     VkPass(VkGpuDevice device, VkTarget target, float r, float g, float b, float a) {
         this.device = device;
@@ -47,6 +48,7 @@ final class VkPass implements RenderPass {
                     .framebuffer(target.framebuffer)
                     .renderArea(area -> area.extent().width(target.width()).height(target.height()))
                     .pClearValues(clears);
+            timing = device.beginTiming(cmd);
             vkCmdBeginRenderPass(cmd, begin, VK_SUBPASS_CONTENTS_INLINE);
 
             // Negative height flips Y so clip space is +Y up like OpenGL's (core in Vulkan 1.1).
@@ -222,6 +224,7 @@ final class VkPass implements RenderPass {
         if (ended) return;
         ended = true;
         vkCmdEndRenderPass(cmd);
+        device.endTiming(cmd, timing);
         VkGpuDevice.check(vkEndCommandBuffer(cmd), "end a command buffer");
         try (MemoryStack stack = stackPush()) {
             // Uploads made while this pass was recorded go first, in the same submission.

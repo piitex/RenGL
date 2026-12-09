@@ -94,6 +94,10 @@ public final class VulkanContext implements RenderBackend.Context {
     private final VkCommandBuffer[] postBuffers = new VkCommandBuffer[FRAMES_IN_FLIGHT];
     private final long[] acquired = new long[FRAMES_IN_FLIGHT];
     private final long[] inFlight = new long[FRAMES_IN_FLIGHT];
+    private final VkCommandBuffer[] uiBuffers = new VkCommandBuffer[FRAMES_IN_FLIGHT];
+    private VulkanGpuTimer gpuTimer;
+    private boolean memoryBudget;
+    private int uiSpan = -1;
     private int slot;
     private int imageIndex = -1;
     private boolean closed;
@@ -175,6 +179,7 @@ public final class VulkanContext implements RenderBackend.Context {
                 surface = made;
             }
             createCommandObjects(stack);
+            gpuTimer = new VulkanGpuTimer(physicalDevice, device, queueFamily, FRAMES_IN_FLIGHT, memoryBudget);
             createSwapchain(stack);
         } catch (RuntimeException e) {
             close();
@@ -358,7 +363,8 @@ public final class VulkanContext implements RenderBackend.Context {
                 // Wait for the display to let go of the image, then move it to the layout Skia is told it has. The
                 // old contents are discarded (UNDEFINED); the renderer clears every frame.
                 VkCommandBuffer cmd = preBuffers[slot];
-                record(stack, cmd, images[imageIndex],
+                int acquiredSlot = slot;
+                record(stack, cmd, () -> gpuTimer.slotStarted(acquiredSlot, cmd), images[imageIndex],
                         VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                         0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT);
@@ -373,6 +379,39 @@ public final class VulkanContext implements RenderBackend.Context {
             }
             return false;
         }
+    }
+
+    /**
+     * What times the GPU work of this window's frames.
+     */
+    public VulkanGpuTimer gpuTimer() {
+        return gpuTimer;
+    }
+
+    /**
+     * Skia is about to submit the interface: marks where that starts on the GPU. {@link #endFrame} marks where it ends.
+     */
+    void beginUiTiming() {
+        try (MemoryStack stack = stackPush()) {
+            VkCommandBuffer cmd = uiBuffers[slot];
+            vkResetCommandBuffer(cmd, 0);
+            check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(stack).sType$Default()
+                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin a command buffer");
+            // The display may not have handed the image over yet, which Skia's drawing waits for: start timing after it has.
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                    0, null, null, null);
+            uiSpan = gpuTimer.begin(cmd, "UI");
+            check(vkEndCommandBuffer(cmd), "end a command buffer");
+            if (uiSpan >= 0) {
+                check(vkQueueSubmit(queue, VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(cmd)),
+                        VK_NULL_HANDLE), "submit a timestamp");
+            }
+        }
+    }
+
+    private void recordUiEnd() {
+        gpuTimer.end(postBuffers[slot], uiSpan);
+        uiSpan = -1;
     }
 
     /**
@@ -394,12 +433,12 @@ public final class VulkanContext implements RenderBackend.Context {
             VkCommandBuffer cmd = postBuffers[slot];
             int finalLayout = hooks != null && hooks.presentLayout() != 0 ? hooks.presentLayout() : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
             if (readBack) {
-                record(stack, cmd, images[imageIndex],
+                record(stack, cmd, this::recordUiEnd, images[imageIndex],
                         VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, finalLayout,
                         VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                         0, 0);
             } else {
-                record(stack, cmd, images[imageIndex],
+                record(stack, cmd, this::recordUiEnd, images[imageIndex],
                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, finalLayout,
                         VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
@@ -408,6 +447,7 @@ public final class VulkanContext implements RenderBackend.Context {
                     .pCommandBuffers(stack.pointers(cmd))
                     .pSignalSemaphores(stack.longs(renderFinished[imageIndex]));
             check(vkQueueSubmit(queue, submit, inFlight[slot]), "submit the present barrier");
+            gpuTimer.frameSubmitted();
 
             VkPresentInfoKHR present = VkPresentInfoKHR.calloc(stack).sType$Default()
                     .pWaitSemaphores(stack.longs(renderFinished[imageIndex]))
@@ -458,6 +498,7 @@ public final class VulkanContext implements RenderBackend.Context {
                 if (inFlight[i] != VK_NULL_HANDLE) vkDestroyFence(device, inFlight[i], null);
             }
             if (commandPool != VK_NULL_HANDLE) vkDestroyCommandPool(device, commandPool, null);
+            if (gpuTimer != null) gpuTimer.destroy();
             VulkanExtensionProvider.notifyDeviceDestroying();
             vkDestroyDevice(device, null);
             device = null;
@@ -818,6 +859,10 @@ public final class VulkanContext implements RenderBackend.Context {
                     .computeDerivativeGroupLinear(true);
         }
 
+        // Lets the performance monitor say how much video memory is in use.
+        memoryBudget = available.contains("VK_EXT_memory_budget");
+        if (memoryBudget) extensions.add("VK_EXT_memory_budget");
+
         // What other libraries asked for (see VulkanExtensionProvider).
         for (String name : VulkanExtensionProvider.allDeviceExtensions()) {
             if (available.contains(name) && !extensions.contains(name)) extensions.add(name);
@@ -879,16 +924,17 @@ public final class VulkanContext implements RenderBackend.Context {
         VkCommandBufferAllocateInfo alloc = VkCommandBufferAllocateInfo.calloc(stack).sType$Default()
                 .commandPool(commandPool)
                 .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                .commandBufferCount(FRAMES_IN_FLIGHT * 2);
-        PointerBuffer pBuffers = stack.mallocPointer(FRAMES_IN_FLIGHT * 2);
+                .commandBufferCount(FRAMES_IN_FLIGHT * 3);
+        PointerBuffer pBuffers = stack.mallocPointer(FRAMES_IN_FLIGHT * 3);
         check(vkAllocateCommandBuffers(device, alloc, pBuffers), "allocate command buffers");
 
         VkSemaphoreCreateInfo semaphoreInfo = VkSemaphoreCreateInfo.calloc(stack).sType$Default();
         VkFenceCreateInfo fenceInfo = VkFenceCreateInfo.calloc(stack).sType$Default().flags(VK_FENCE_CREATE_SIGNALED_BIT);
         LongBuffer handle = stack.mallocLong(1);
         for (int i = 0; i < FRAMES_IN_FLIGHT; i++) {
-            preBuffers[i] = new VkCommandBuffer(pBuffers.get(i * 2), device);
-            postBuffers[i] = new VkCommandBuffer(pBuffers.get(i * 2 + 1), device);
+            preBuffers[i] = new VkCommandBuffer(pBuffers.get(i * 3), device);
+            postBuffers[i] = new VkCommandBuffer(pBuffers.get(i * 3 + 1), device);
+            uiBuffers[i] = new VkCommandBuffer(pBuffers.get(i * 3 + 2), device);
             check(vkCreateSemaphore(device, semaphoreInfo, null, handle), "create a semaphore");
             acquired[i] = handle.get(0);
             check(vkCreateFence(device, fenceInfo, null, handle), "create a fence");
@@ -1056,12 +1102,13 @@ public final class VulkanContext implements RenderBackend.Context {
         };
     }
 
-    private void record(MemoryStack stack, VkCommandBuffer cmd, long image, int oldLayout, int newLayout,
+    private void record(MemoryStack stack, VkCommandBuffer cmd, Runnable first, long image, int oldLayout, int newLayout,
                         int srcStage, int dstStage, int srcAccess, int dstAccess) {
         vkResetCommandBuffer(cmd, 0);
         VkCommandBufferBeginInfo begin = VkCommandBufferBeginInfo.calloc(stack).sType$Default()
                 .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
         check(vkBeginCommandBuffer(cmd, begin), "begin a command buffer");
+        first.run();
 
         VkImageMemoryBarrier.Buffer barrier = VkImageMemoryBarrier.calloc(1, stack).sType$Default()
                 .srcAccessMask(srcAccess)

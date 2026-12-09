@@ -1,10 +1,12 @@
 package me.piitex.engine.render3d.gl;
 
 import me.piitex.engine.RenderAPI;
+import me.piitex.engine.gl.renderer.GlGpuTimer;
 import me.piitex.engine.render3d.*;
 import org.lwjgl.opengl.GL;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
 import java.util.function.LongSupplier;
 
 import static org.lwjgl.opengl.GL11C.*;
@@ -26,12 +28,23 @@ public final class GlDevice implements GpuDevice {
     private final int maxSamples;
     private final int maxTextureLayers;
     private final float anisotropy;
+    private final GlGpuTimer timer;
+    private final ArrayDeque<String> sections = new ArrayDeque<>();
 
     /**
      * @throws IllegalStateException when no OpenGL context is current or it is older than 3.3
      */
     public GlDevice(LongSupplier frames) {
+        this(frames, null);
+    }
+
+    /**
+     * @param timer the window's, so the passes count in its performance measurements, or null
+     * @throws IllegalStateException when no OpenGL context is current or it is older than 3.3
+     */
+    public GlDevice(LongSupplier frames, GlGpuTimer timer) {
         this.frames = frames;
+        this.timer = timer;
         GL.getCapabilities();
         if (!GL.getCapabilities().OpenGL33) {
             throw new IllegalStateException("The 3D layer needs OpenGL 3.3, this context is "
@@ -61,6 +74,21 @@ public final class GlDevice implements GpuDevice {
     @Override
     public long frameNumber() {
         return frames.getAsLong();
+    }
+
+    @Override
+    public TimedSection timed(String name) {
+        sections.push(name);
+        return sections::pop;
+    }
+
+    int beginTiming() {
+        if (timer == null) return -1;
+        return timer.begin(sections.isEmpty() ? "3D" : sections.peek());
+    }
+
+    void endTiming(int span) {
+        if (timer != null) timer.end(span);
     }
 
     @Override

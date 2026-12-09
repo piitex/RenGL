@@ -26,11 +26,13 @@ public class SkikoRenderer extends SkiaRenderer implements GpuInterop {
     private float scaleY = 1.0f;
     private final java.util.List<Runnable> disposeListeners = new java.util.ArrayList<>();
     private boolean disposed;
+    private final GlGpuTimer timer;
 
     public SkikoRenderer(long windowHandle) {
         log.info("Using Skiko OpenGL backend...");
         directContext = DirectContext.Companion.makeGL();
         recreateSurface(windowHandle);
+        timer = new GlGpuTimer();
     }
 
     /**
@@ -41,6 +43,7 @@ public class SkikoRenderer extends SkiaRenderer implements GpuInterop {
         disposed = true;
         disposedRenderer = true;
         runDisposeListeners();
+        timer.dispose();
         if (surface != null) surface.close();
         if (renderTarget != null) renderTarget.close();
         if (directContext != null) {
@@ -57,6 +60,11 @@ public class SkikoRenderer extends SkiaRenderer implements GpuInterop {
     @Override
     public RenderAPI gpuApi() {
         return RenderAPI.OPENGL;
+    }
+
+    @Override
+    public GlGpuTimer gpuTimer() {
+        return timer;
     }
 
     @Override
@@ -144,7 +152,10 @@ public class SkikoRenderer extends SkiaRenderer implements GpuInterop {
     @Override
     public void end() {
         canvas.restore();
+        int ui = timer.begin("UI"); // everything Skia draws is sent to the GPU here
         directContext.flushAndSubmit(surface, false);
+        timer.end(ui);
+        timer.submitted();
         frameValid = false;
         runFrameTasks();
     }

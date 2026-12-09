@@ -618,10 +618,13 @@ final class SceneRenderer {
         List<Group> blendedGroups = build(blended, res, cursor);
         uploadInstances(res, cursor[0]);
         boolean occludeClusters = clustersOn && scene.isVirtualGeometryOcclusion() && !occlusionBroken;
-        boolean clustersDrawn = cutClusters(res, opaqueGroups, planes, occludeClusters);
-        if (clustersDrawn && occludeClusters) {
-            occlusionPass(res, opaqueGroups, drawViewProj, camera, upFrame != null ? upFrame.renderWidth() : target.width(),
-                    upFrame != null ? upFrame.renderHeight() : target.height());
+        boolean clustersDrawn;
+        try (var section = device.timed("Virtual geometry")) {
+            clustersDrawn = cutClusters(res, opaqueGroups, planes, occludeClusters);
+            if (clustersDrawn && occludeClusters) {
+                occlusionPass(res, opaqueGroups, drawViewProj, camera, upFrame != null ? upFrame.renderWidth() : target.width(),
+                        upFrame != null ? upFrame.renderHeight() : target.height());
+            }
         }
 
         Skybox sky = scene.getSkybox();
@@ -656,12 +659,19 @@ final class SceneRenderer {
             warnedLocalLights = true;
             log.warn("A Scene3D sorts at most {} lights without shadows into the light grid; the ones farthest from the camera are left out of the frame.", LightClusters.MAX_LIGHTS);
         }
-        RayFrame rays = prepareRays(scene, res, lights, env, clusters != null, postProcessed);
+        RayFrame rays;
+        try (var section = device.timed("Ray tracing scene")) {
+            rays = prepareRays(scene, res, lights, env, clusters != null, postProcessed);
+        }
         // A path traced frame whose upscaler cleans up the noise itself: no filter of ours, and the pictures it is guided by instead.
         boolean reconstruct = rays.path() && temporal && scene.isRayReconstruction() && upFrame.upscaler().denoisesPathTracing();
         boolean rayShadows = rays.shadows();
         ShadowFrame shadowFrame = rayShadows ? ShadowFrame.NONE : planShadows(scene, lights, camera, aspect, planes, opaque);
-        if (!shadowFrame.plans().isEmpty()) shadowPass(res, opaqueGroups, shadowFrame);
+        if (!shadowFrame.plans().isEmpty()) {
+            try (var section = device.timed("Shadows")) {
+                shadowPass(res, opaqueGroups, shadowFrame);
+            }
+        }
         int variant = variantFor(lights, split.local(), shadowFrame, env, clusters != null);
         writeFrameBlock(res.frame, scene, lights, camera, drawViewProj, shadowFrame, env, variants.get(variant), postProcessed, clusters, lodBias, rayShadows);
         if (clusters != null) uploadClusters(res, clusters, split.local(), variants.get(variant));
@@ -680,7 +690,9 @@ final class SceneRenderer {
             // A temporal upscaler anti-aliases by itself, from the jitter.
             drawTarget = res.post.sceneTarget(upFrame, temporal ? 1 : target.samples());
             if (scene.getAmbientOcclusion() > 0f || rays.gi()) {
-                depthPass(res, opaqueGroups, viewProj, camera);
+                try (var section = device.timed("Depth")) {
+                    depthPass(res, opaqueGroups, viewProj, camera);
+                }
                 hasDepth = true;
             }
         }
@@ -690,11 +702,14 @@ final class SceneRenderer {
         if (rays.gi()) {
             int traceBits = (env << KEY_ENV_SHIFT) | (variant << KEY_VARIANT_SHIFT) | (rayShadows ? KEY_RAY : 0) | KEY_GI_TRACE
                     | (rays.path() ? KEY_PATH_TRACE : 0);
-            indirect = indirectLight(res, scene, camera, opaqueGroups, traceBits, env, sky, aspect, target.isBottomLeftOrigin(), reconstruct);
+            try (var section = device.timed("Global illumination")) {
+                indirect = indirectLight(res, scene, camera, opaqueGroups, traceBits, env, sky, aspect, target.isBottomLeftOrigin(), reconstruct);
+            }
         } else if (postProcessed) {
             res.post.dropGiHistory();
         }
-        try (RenderPass pass = device.beginPass(drawTarget, bg.getR(), bg.getG(), bg.getB(), 1f)) {
+        try (var section = device.timed("Scene");
+             RenderPass pass = device.beginPass(drawTarget, bg.getR(), bg.getG(), bg.getB(), 1f)) {
             if (sky != null) drawSky(pass, res, sky);
             pass.bindTexture(7, shadowFrame.plans().isEmpty() ? whiteTexture : atlas.texture());
             if (rayShadows || rays.reflections()) bindRayScene(pass, res.rayScene);
@@ -725,12 +740,23 @@ final class SceneRenderer {
                 }
             }
         }
-        if (temporal) velocityPass(res, opaqueGroups, drawViewProj, viewProj, camera, upFrame);
-        PostPass.Guides guides = reconstruct && indirect != null ? guidePasses(res, opaqueGroups, view) : null;
+        if (temporal) {
+            try (var section = device.timed("Motion vectors")) {
+                velocityPass(res, opaqueGroups, drawViewProj, viewProj, camera, upFrame);
+            }
+        }
+        PostPass.Guides guides = null;
+        if (reconstruct && indirect != null) {
+            try (var section = device.timed("Ray reconstruction guides")) {
+                guides = guidePasses(res, opaqueGroups, view);
+            }
+        }
         if (postProcessed) {
-            boolean traced = res.post.apply(target, PostPass.Settings.of(scene, aspect), hasDepth, upFrame, temporal, camera, delta,
-                    rays.occlusion() ? res.rayScene : null, temporal ? (int) (frame & 7) : 0, guides);
-            scene.setUsingRayTracedAmbientOcclusion(traced);
+            try (var section = device.timed("Post processing")) {
+                boolean traced = res.post.apply(target, PostPass.Settings.of(scene, aspect), hasDepth, upFrame, temporal, camera, delta,
+                        rays.occlusion() ? res.rayScene : null, temporal ? (int) (frame & 7) : 0, guides);
+                scene.setUsingRayTracedAmbientOcclusion(traced);
+            }
         } else {
             scene.setUsingRayTracedAmbientOcclusion(false);
         }
@@ -1294,7 +1320,8 @@ final class SceneRenderer {
         GpuTexture texture = material.getTexture() == null ? whiteTexture : gpuImage(material.getTexture());
         for (int pass = 0; pass < 2; pass++) {
             RenderTarget target = pass == 0 ? color : surface;
-            try (RenderPass rp = pass == 0 ? device.beginPass(target, 0f, 0f, 0f, 0f) : device.beginPass(target, 0.5f, 0.5f, 1f, 1f)) {
+            try (var section = device.timed("Impostors");
+                 RenderPass rp = pass == 0 ? device.beginPass(target, 0f, 0f, 0f, 0f) : device.beginPass(target, 0.5f, 0.5f, 1f, 1f)) {
                 rp.bindPipeline(pass == 0 ? bakeColor : bakeSurface);
                 rp.bindUniformBuffer(0, bakeBlock);
                 rp.bindTexture(2, texture);

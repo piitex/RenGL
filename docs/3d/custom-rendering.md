@@ -215,6 +215,9 @@ texture belongs to the target and is freed with it.
 | `draw(vertexCount, instances, firstInstance)` / `drawIndexed(indexCount, instances, firstInstance)` | The same, repeated per instance. An instance-rate buffer supplies element `firstInstance + i` to instance `i` |
 | `end()` | Finishes the pass and submits it. The target is ready for the UI layer afterwards |
 
+To see how long your passes take on the GPU, name them with `device.timed` and read the window's
+[performance monitor](../core/performance.md#gpu-sections).
+
 ### Anti-aliasing
 
 A target made with `samples` greater than 1 is drawn into a multisampled image, and the pass resolves it into the

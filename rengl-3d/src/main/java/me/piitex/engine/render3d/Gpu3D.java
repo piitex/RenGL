@@ -1,6 +1,7 @@
 package me.piitex.engine.render3d;
 
 import me.piitex.engine.RenderAPI;
+import me.piitex.engine.gl.renderer.GlGpuTimer;
 import me.piitex.engine.gl.renderer.GpuInterop;
 import me.piitex.engine.gl.renderer.vulkan.VulkanContext;
 import me.piitex.engine.render3d.gl.GlDevice;
@@ -45,7 +46,7 @@ final class Gpu3D {
 
         GpuDevice device = interop.gpuApi() == RenderAPI.VULKAN
                 ? new VkGpuDevice((VulkanContext) interop.backendContext(), interop::frameNumber)
-                : new GlDevice(interop::frameNumber);
+                : new GlDevice(interop::frameNumber, (GlGpuTimer) interop.gpuTimer());
         Gpu3D created = new Gpu3D(interop, device);
         BY_RENDERER.put(interop, created);
         interop.onDispose(created::shutdown);

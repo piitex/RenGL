@@ -25,6 +25,7 @@ final class VkComputePass implements ComputePass {
     private VkCompute pipeline;
     private boolean dirty;
     private boolean ended;
+    private final int timing;
 
     VkComputePass(VkGpuDevice device) {
         this.device = device;
@@ -32,6 +33,7 @@ final class VkComputePass implements ComputePass {
         try (MemoryStack stack = stackPush()) {
             VkGpuDevice.check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(stack).sType$Default()
                     .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin a command buffer");
+            timing = device.beginTiming(cmd);
             // Earlier work (last frame's draws among it) may still be reading the buffers this writes, or writing the
             // pictures it reads.
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -151,6 +153,7 @@ final class VkComputePass implements ComputePass {
                                     | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT
                                     | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT),
                     null, null);
+            device.endTiming(cmd, timing);
             VkGpuDevice.check(vkEndCommandBuffer(cmd), "end a command buffer");
             // Uploads made so far go first, in the same submission, as they do for a pass.
             VkCommandBuffer uploads = device.takeUploads();

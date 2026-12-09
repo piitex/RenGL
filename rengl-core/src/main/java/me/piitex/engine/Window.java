@@ -89,6 +89,7 @@ public class Window implements Themeable, PopupHost {
     private volatile double fps;
     private volatile double frameTime;
     private volatile long frameCount;
+    private final PerformanceMonitor performanceMonitor = new PerformanceMonitor();
     private long fpsSampleNanos;               // render thread only: time and frames in the current FPS sample
     private int fpsSampleFrames;
 
@@ -456,6 +457,14 @@ public class Window implements Themeable, PopupHost {
      */
     public double getFrameTime() {
         return frameTime;
+    }
+
+    /**
+     * The CPU and GPU cost of this window's frames, once {@link PerformanceMonitor#setEnabled enabled}. Safe from any
+     * thread.
+     */
+    public PerformanceMonitor getPerformanceMonitor() {
+        return performanceMonitor;
     }
 
     /**

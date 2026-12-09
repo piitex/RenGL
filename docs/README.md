@@ -30,6 +30,7 @@ If you are new, read [Getting started](getting-started.md) and then [Architectur
 | [Element](core/element.md) | The base class of everything drawable: position, events, tooltips, scale, transitions |
 | [Overlay](core/overlay.md) | The base class of every widget, and how to write your own |
 | [Snapshots](core/snapshots.md) | Capture a container or the window as an image (PNG, or an `ImageOverlay`) |
+| [Performance monitor](core/performance.md) | Frame, CPU and GPU times and video memory, for the application to read |
 | [Rendering APIs](core/rendering-apis.md) | `RenderAPI`: OpenGL, Metal or Vulkan per window, fallbacks, and the Vulkan debugging switches |
 | [Scheduler](core/scheduler.md) | Timers, `runLater`, and background work with results delivered on the render thread |
 | [Loading](core/loading.md) | `Loader`: background loading in named steps, with progress for a loading screen |

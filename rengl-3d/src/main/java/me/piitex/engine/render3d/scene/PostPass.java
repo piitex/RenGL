@@ -829,17 +829,19 @@ final class PostPass {
         }
         boolean occluded = hasDepth && s.occludes() && depth != null;
         if (occluded) {
-            float ySign = output.isBottomLeftOrigin() ? 1f : -1f;
-            traced = rays != null && traceOcclusion(aoA, s, ySign, rays, camera, rayFrame);
-            if (!traced) {
-                fullScreen(aoA, occlusion, uniforms[pass++], new float[]{1f / depth.width(), 1f / depth.height(), s.tanHalfFovX(), s.tanHalfFovY()},
-                        new float[]{s.near(), s.far(), s.occlusionRadius(), ySign}, null, depth.texture(), null, null, null);
+            try (var section = device.timed("Ambient occlusion")) {
+                float ySign = output.isBottomLeftOrigin() ? 1f : -1f;
+                traced = rays != null && traceOcclusion(aoA, s, ySign, rays, camera, rayFrame);
+                if (!traced) {
+                    fullScreen(aoA, occlusion, uniforms[pass++], new float[]{1f / depth.width(), 1f / depth.height(), s.tanHalfFovX(), s.tanHalfFovY()},
+                            new float[]{s.near(), s.far(), s.occlusionRadius(), ySign}, null, depth.texture(), null, null, null);
+                }
+                float halfW = 1f / aoA.width(), halfH = 1f / aoA.height();
+                fullScreen(aoB, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
+                        new float[]{halfW, 0f, s.occlusionRadius(), 0f}, new float[]{1f, 0f, 0f, 0f}, aoA.texture(), depth.texture(), null, null);
+                fullScreen(aoA, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
+                        new float[]{0f, halfH, s.occlusionRadius(), 0f}, new float[]{0f, 1f, 0f, 0f}, aoB.texture(), depth.texture(), null, null);
             }
-            float halfW = 1f / aoA.width(), halfH = 1f / aoA.height();
-            fullScreen(aoB, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
-                    new float[]{halfW, 0f, s.occlusionRadius(), 0f}, new float[]{1f, 0f, 0f, 0f}, aoA.texture(), depth.texture(), null, null);
-            fullScreen(aoA, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
-                    new float[]{0f, halfH, s.occlusionRadius(), 0f}, new float[]{0f, 1f, 0f, 0f}, aoB.texture(), depth.texture(), null, null);
         }
         // And the picture with the glow and the occlusion in.
         GpuTexture picture = source;
@@ -1038,12 +1040,14 @@ final class PostPass {
         boolean fresh = frame.reset();
         Vec3 forward = camera.getTarget().sub(camera.getPosition()).normalized();
         Vec3 right = forward.cross(camera.getUp()).normalized();
-        upscaler.upscale(new UpscaleInputs(device, scene.texture(), motion ? velocity.depthTexture() : null, motion ? velocity.texture() : null,
-                output, fresh ? null : before, width, height, displayWidth, displayHeight, frame.jitterX(), frame.jitterY(),
-                camera.getNear(), camera.getFar(), (float) Math.toRadians(camera.getFovYDegrees()), camera.getPosition(), right,
-                right.cross(forward), forward, delta, temporal.frame, fresh, bottomLeft,
-                guides == null ? null : guides.diffuse(), guides == null ? null : guides.specular(), guides == null ? null : guides.normal(),
-                guides == null ? null : guides.worldToView()));
+        try (var section = device.timed("Upscaling")) {
+            upscaler.upscale(new UpscaleInputs(device, scene.texture(), motion ? velocity.depthTexture() : null, motion ? velocity.texture() : null,
+                    output, fresh ? null : before, width, height, displayWidth, displayHeight, frame.jitterX(), frame.jitterY(),
+                    camera.getNear(), camera.getFar(), (float) Math.toRadians(camera.getFovYDegrees()), camera.getPosition(), right,
+                    right.cross(forward), forward, delta, temporal.frame, fresh, bottomLeft,
+                    guides == null ? null : guides.diffuse(), guides == null ? null : guides.specular(), guides == null ? null : guides.normal(),
+                    guides == null ? null : guides.worldToView()));
+        }
         current = 1 - current;
         return output.texture();
     }

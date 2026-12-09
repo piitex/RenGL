@@ -27,10 +27,12 @@ final class GlRenderPass implements RenderPass {
     private boolean attributesDirty;
     private int appliedFirstInstance;
     private boolean ended;
+    private final int timing;
 
     GlRenderPass(GlDevice device, GlRenderTarget target, float r, float g, float b, float a) {
         this.device = device;
         this.target = target;
+        timing = device.beginTiming();
         previousFramebuffer = glGetInteger(GL_FRAMEBUFFER_BINDING);
         glGetIntegerv(GL_VIEWPORT, previousViewport);
 
@@ -204,5 +206,6 @@ final class GlRenderPass implements RenderPass {
         glBindVertexArray(0);
         glBindFramebuffer(GL_FRAMEBUFFER, previousFramebuffer);
         glViewport(previousViewport[0], previousViewport[1], previousViewport[2], previousViewport[3]);
+        device.endTiming(timing);
     }
 }

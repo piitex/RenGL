@@ -34,6 +34,29 @@ public interface GpuDevice extends AutoCloseable {
     void endFrame();
 
     /**
+     * Names the GPU work of the passes made until the returned section is closed, so the window's
+     * {@link me.piitex.engine.PerformanceMonitor} reports it under that name instead of {@code "3D"}. Sections can be
+     * nested; the innermost name counts.
+     * <pre>{@code
+     * try (var section = device.timed("Water"); RenderPass pass = device.beginPass(target, 0, 0, 0, 1)) {
+     *     ...
+     * }
+     * }</pre>
+     */
+    default TimedSection timed(String name) {
+        return () -> {
+        };
+    }
+
+    /**
+     * See {@link #timed(String)}.
+     */
+    interface TimedSection extends AutoCloseable {
+        @Override
+        void close();
+    }
+
+    /**
      * A buffer with fixed contents, copied from the data's position to its limit.
      */
     GpuBuffer createBuffer(BufferType type, ByteBuffer data);

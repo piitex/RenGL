@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `Window.getPerformanceMonitor` measures frame, CPU and GPU times and video memory for an application to read, with the GPU time split into the interface and each kind of 3D pass. `GpuDevice.timed` names your own passes. See [Performance monitor](docs/core/performance.md).
 - `rengl-core`: with vsync on, Vulkan frames could start in uneven pairs, one right after the other and then a long wait, which made movement judder.
 - `rengl-3d`: `TextureOptions` picks nearest or linear filtering, the mipmap mode and the wrapping of a texture (`GpuDevice.createTexture`). Textures made without it are as before. See [Textures](docs/3d/custom-rendering.md#textures).
 - `rengl-3d`: array textures for `sampler2DArray` shaders (`GpuDevice.createTextureArray`, `maxTextureLayers`), with `GpuTexture.updateLayer` to replace one layer. See [Array textures](docs/3d/custom-rendering.md#array-textures).

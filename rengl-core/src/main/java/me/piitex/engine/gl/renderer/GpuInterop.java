@@ -1,6 +1,7 @@
 package me.piitex.engine.gl.renderer;
 
 import me.piitex.engine.RenderAPI;
+import me.piitex.engine.performance.GpuTimer;
 import org.jetbrains.skia.DirectContext;
 
 /**
@@ -29,6 +30,14 @@ public interface GpuInterop {
      * module, which code that renders with Vulkan casts it to.
      */
     RenderBackend.Context backendContext();
+
+    /**
+     * What times this window's GPU work for its {@link me.piitex.engine.PerformanceMonitor}, or null when the renderer
+     * can't.
+     */
+    default GpuTimer gpuTimer() {
+        return null;
+    }
 
     /**
      * Framebuffer pixels per logical point: 2 on a retina display. A picture drawn at {@code width * pixelScale()}

@@ -100,6 +100,11 @@ public class VulkanSkikoRenderer extends SkiaRenderer implements GpuInterop, Ren
     }
 
     @Override
+    public VulkanGpuTimer gpuTimer() {
+        return vulkan.gpuTimer();
+    }
+
+    @Override
     public DirectContext skiaContext() {
         return directContext;
     }
@@ -188,7 +193,10 @@ public class VulkanSkikoRenderer extends SkiaRenderer implements GpuInterop, Ren
         if (!imageAcquired) return; // begin() found nothing to draw to
         if (frameValid) {
             canvas.restore();
-            directContext.flushAndSubmit(surface, false);
+            // Recorded first and submitted after, so the time Skia takes to record is not counted as the GPU's.
+            directContext.flush(surface);
+            vulkan.beginUiTiming();
+            directContext.submit(false);
             if (DUMP_PATH != null && ++framesDrawn == DUMP_AFTER_FRAMES) {
                 dumpFrame();
                 readBack = true;

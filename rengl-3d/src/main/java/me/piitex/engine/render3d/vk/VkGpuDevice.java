@@ -107,6 +107,8 @@ public final class VkGpuDevice implements GpuDevice {
     private final java.util.List<java.util.List<Long>> descriptorPools = new java.util.ArrayList<>(); // per slot
     private final int[] activePool = new int[FRAMES];
     private VkCommandBuffer pendingUploads;
+    private int uploadTiming = -1;
+    private final ArrayDeque<String> sections = new ArrayDeque<>();
     private final long[] fences = new long[FRAMES];
     private final java.util.Map<Integer, Long> renderPasses = new java.util.HashMap<>(); // by samples, depth and sampled
     private final int maxSamples;
@@ -303,11 +305,31 @@ public final class VkGpuDevice implements GpuDevice {
     }
 
     @Override
+    public TimedSection timed(String name) {
+        sections.push(name);
+        return sections::pop;
+    }
+
+    int beginTiming(VkCommandBuffer cmd) {
+        return beginTiming(cmd, sections.isEmpty() ? "3D" : sections.peek());
+    }
+
+    private int beginTiming(VkCommandBuffer cmd, String name) {
+        return context.gpuTimer().begin(cmd, name);
+    }
+
+    void endTiming(VkCommandBuffer cmd, int span) {
+        context.gpuTimer().end(cmd, span);
+    }
+
+    @Override
     public void beginFrame() {
         if (frameActive) throw new IllegalStateException("beginFrame() called twice");
         frameActive = true;
         frameCounter++;
+        long waitStart = System.nanoTime();
         check(vkWaitForFences(device, fences[slot], true, Long.MAX_VALUE), "wait for the frame fence");
+        context.gpuTimer().addWait(System.nanoTime() - waitStart);
         check(vkResetFences(device, fences[slot]), "reset the frame fence");
         check(vkResetCommandPool(device, commandPools[slot], 0), "reset the command pool");
         frameBuffersUsed[slot] = 0;
@@ -571,7 +593,9 @@ public final class VkGpuDevice implements GpuDevice {
         try (MemoryStack stack = stackPush()) {
             check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(stack).sType$Default()
                     .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin a command buffer");
+            int timing = beginTiming(cmd);
             commands.accept(cmd);
+            endTiming(cmd, timing);
             check(vkEndCommandBuffer(cmd), "end a command buffer");
             // Uploads made so far go first, in the same submission, as they do for a pass.
             VkCommandBuffer uploads = takeUploads();
@@ -682,6 +706,7 @@ public final class VkGpuDevice implements GpuDevice {
                 check(vkBeginCommandBuffer(pendingUploads, VkCommandBufferBeginInfo.calloc(stack).sType$Default()
                         .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)), "begin the upload command buffer");
             }
+            uploadTiming = beginTiming(pendingUploads, "Uploads");
         }
         record.accept(pendingUploads);
         destroyLater(cleanup);
@@ -703,6 +728,7 @@ public final class VkGpuDevice implements GpuDevice {
                             .dstAccessMask(VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT
                                     | VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_SHADER_READ_BIT),
                     null, null);
+            endTiming(cmd, uploadTiming);
             check(vkEndCommandBuffer(cmd), "end the upload command buffer");
         }
         return cmd;

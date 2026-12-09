@@ -3,6 +3,7 @@ package me.piitex.engine;
 import me.piitex.engine.game.GameTime;
 import me.piitex.engine.gl.GLFWindow;
 import me.piitex.engine.gl.NativeMenuBar;
+import me.piitex.engine.gl.renderer.GpuInterop;
 import me.piitex.engine.gl.renderer.metal.MetalContext;
 import me.piitex.engine.gl.renderer.metal.MetalSkikoRenderer;
 import me.piitex.engine.gl.renderer.RenderBackend;
@@ -17,6 +18,7 @@ import me.piitex.engine.input.InputProcessor;
 import me.piitex.engine.input.MouseTracker;
 import me.piitex.engine.input.OpenFiles;
 import me.piitex.engine.input.SystemAppearance;
+import me.piitex.engine.performance.GpuTimer;
 import me.piitex.engine.scheduler.Scheduler;
 import me.piitex.engine.ui.background.Background;
 import me.piitex.engine.ui.containers.Container;
@@ -40,6 +42,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
+import static org.lwjgl.opengl.GL11C.glGetError;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.system.MemoryUtil.NULL;
 import me.piitex.engine.utils.flags.GeneratedFragments;
@@ -158,6 +161,7 @@ public class Engine {
         volatile boolean sizeDirty;
         volatile boolean focusLost;
         volatile boolean firstFrameRendered;
+        long displayWaitNanos;           // render thread; time this frame spent waiting for the display
         boolean shown;                   // main thread
         Boolean appliedVsync;            // render thread; null until first applied
         volatile boolean closeRequested; // main thread -> render thread: stop drawing and release the renderer
@@ -674,6 +678,7 @@ public class Engine {
                 Window window = host.window;
                 select(host);
                 window.recordFrame(frameNanos);
+                window.getPerformanceMonitor().beginFrame(window.getFrameCount(), frameNanos);
                 applyVsync(host);
 
                 if (host.sizeDirty) {
@@ -749,9 +754,22 @@ public class Engine {
                 host.window.getSceneManager().update(host.prerolling ? HANDOFF_DELTA : GameTime.getDelta());
             }
 
+            long displayWaitNanos = 0;
             for (Host host : live) {
                 select(host);
                 updateAndDraw(host, host.prerolling ? HANDOFF_DELTA : delta);
+                displayWaitNanos += host.displayWaitNanos;
+                GpuTimer timer = gpuTimer(host);
+                if (timer != null) displayWaitNanos += timer.waitNanos();
+            }
+
+            long cpuNanos = System.nanoTime() - now - displayWaitNanos;
+            for (Host host : live) {
+                if (host.backend == RenderAPI.OPENGL) {
+                    if (!host.window.getPerformanceMonitor().isEnabled()) continue;
+                    makeContextCurrent(host); // reading the timer's results and the memory needs it
+                }
+                host.window.getPerformanceMonitor().endFrame(host.window.getFrameCount(), cpuNanos, gpuTimer(host));
             }
 
             // Vsync off: this loop is the only thing pacing frames, so hold it to maxFPS.
@@ -793,6 +811,10 @@ public class Engine {
         }
     }
 
+    private static GpuTimer gpuTimer(Host host) {
+        return host.renderer instanceof GpuInterop interop ? interop.gpuTimer() : null;
+    }
+
     /**
      * What the first window is doing, for {@link FrameTrace}.
      */
@@ -831,6 +853,8 @@ public class Engine {
         FrameTrace.end("application update");
 
         if (host.backend == RenderAPI.OPENGL) makeContextCurrent(host);
+        GpuTimer timer = gpuTimer(host);
+        if (timer != null) timer.frame(window.getFrameCount(), window.getPerformanceMonitor().isEnabled());
 
         // A plain Color is cleared directly, which is cheap and needs no extra draw
         // call. A gradient cannot be, since Skia's canvas clear takes only one flat
@@ -849,7 +873,9 @@ public class Engine {
             renderer.clear(0f, 0f, 0f, 1f);
         }
 
-        renderer.begin();
+        long waitStart = System.nanoTime();
+        renderer.begin(); // Vulkan and Metal wait for the display here
+        host.displayWaitNanos = System.nanoTime() - waitStart;
 
         // The warm-ups start once the splash has been drawn at least once, so it is on screen before any work begins.
         if (host.firstFrameRendered && !window.getLoading().isDone()) window.getLoading().step(window, renderer);
@@ -884,7 +910,14 @@ public class Engine {
         FrameTrace.begin();
         renderer.end();
 
-        if (host.backend == RenderAPI.OPENGL) glfwSwapBuffers(host.handle);
+        if (host.backend == RenderAPI.OPENGL) {
+            long swapStart = System.nanoTime();
+            glfwSwapBuffers(host.handle);
+            // A threaded driver (NVIDIA's) returns from the swap at once and waits for the display inside whichever later
+            // call first has to catch up with it, which would count as CPU work. Asking it something makes it wait here.
+            if (window.getPerformanceMonitor().isEnabled()) glGetError();
+            host.displayWaitNanos += System.nanoTime() - swapStart;
+        }
         FrameTrace.end("present");
 
         if (!host.firstFrameRendered) host.firstFrameRendered = true;
