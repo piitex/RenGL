@@ -78,11 +78,15 @@ final class AviDemuxer implements Demuxer {
     }
 
     AviDemuxer(File file) throws IOException {
-        src = new ByteSource(file);
+        this(new ByteSource(file), file.getName());
+    }
+
+    AviDemuxer(ByteSource source, String name) throws IOException {
+        src = source;
         try {
             parseHeaders();
             pickStreams();
-            if (video == null) throw new IOException("No supported video track in " + file.getName());
+            if (video == null) throw new IOException("No supported video track in " + name);
             buildInfo();
             src.seek(moviPos + 4);
         } catch (IOException | RuntimeException e) {

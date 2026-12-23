@@ -76,12 +76,25 @@ final class WinMediaSource implements Demuxer {
      *                  that has already applied the edit list is left alone.
      */
     WinMediaSource(File file, double editShift) throws IOException {
-        name = file.getName();
+        this(file, null, file.getName(), null, editShift);
+    }
+
+    /**
+     * Reads a file that is already in memory.
+     *
+     * @param contentType its MIME type, or null to let Windows work it out
+     */
+    WinMediaSource(byte[] data, String name, String contentType, double editShift) throws IOException {
+        this(null, data, name, contentType, editShift);
+    }
+
+    private WinMediaSource(File file, byte[] data, String name, String contentType, double editShift) throws IOException {
+        this.name = name;
         MediaFoundation.thread();
         try (Arena a = Arena.ofConfined()) {
             MemorySegment settings = newAttributes(a, READER_ENABLE_VIDEO_PROCESSING, 1); // lets the reader convert YUV to RGB
             try {
-                reader = newReader(a, file.getAbsolutePath(), settings);
+                reader = file != null ? newReader(a, file.getAbsolutePath(), settings) : newReader(a, data, contentType, settings);
             } catch (IOException e) {
                 throw new UnsupportedOperationException("Unsupported video format: " + name + " cannot be read by this system's media framework (" + e.getMessage() + ")");
             } finally {

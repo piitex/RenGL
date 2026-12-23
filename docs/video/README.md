@@ -69,6 +69,18 @@ Motion JPEG and uncompressed video store every frame whole, which is what makes 
 decode, and why they suit pre-rendered animation. They are not small files; a game that ships on Linux
 should ship those, or convert its videos once at build time.
 
+### Playing from memory
+
+A video you decrypted, downloaded or keep inside another file plays without being written to disk:
+
+```java
+VideoPlayer player = VideoPlayer.open(bytes, "clip.mp4"); // the name is for errors and logs
+container.addElement(new VideoOverlay(player, 1280, 720));
+```
+
+The formats in the table above play from memory everywhere. The system decoder's formats, such as H.264, do so on
+Windows only. `getFile()` is null for such a video.
+
 ### Speed of the system decoder
 
 These figures are for macOS; the Windows and Linux decoders have not been timed on large files. Measured on an Apple M-series MacBook Air, decoding H.264 and copying each frame into the engine's pixel format

@@ -92,7 +92,7 @@ public final class VideoPlayer implements AutoCloseable {
     private boolean audioStarted;
     private boolean disposed;
 
-    private VideoPlayer(File file, Demuxer demuxer) {
+    private VideoPlayer(File file, String name, Demuxer demuxer) {
         this.file = file;
         this.info = demuxer.info();
         demuxer.useBuffers(buffers);
@@ -107,7 +107,7 @@ public final class VideoPlayer implements AutoCloseable {
         audioChannels = useAudio ? audioDecoder.channels() : 0;
         audioRate = useAudio ? audioDecoder.sampleRate() : 0;
         Decoding decoding = new Decoding(demuxer, videoDecoder, audioDecoder);
-        thread = new Thread(decoding, "RenGL-Video-" + file.getName());
+        thread = new Thread(decoding, "RenGL-Video-" + name);
         thread.setDaemon(true);
         thread.start();
     }
@@ -119,9 +119,27 @@ public final class VideoPlayer implements AutoCloseable {
      * @throws UnsupportedOperationException    if the format or codec is not supported
      */
     public static VideoPlayer open(File file) {
-        Demuxer demuxer = MediaFiles.open(file);
+        return start(file, file.getName(), MediaFiles.open(file));
+    }
+
+    /**
+     * Opens a video that is already in memory and starts playing it, without writing anything to disk: for a file you
+     * decrypted, downloaded or keep inside another one. H.264, HEVC and the other formats of the system decoder play
+     * from memory on Windows only; AVI and MP4 files RenGL reads itself play everywhere. {@code data} must not change
+     * while the player is open.
+     *
+     * @param data the whole file
+     * @param name what to call it in errors and logs
+     * @throws java.io.UncheckedIOException     if the file is damaged
+     * @throws UnsupportedOperationException    if the format or codec is not supported
+     */
+    public static VideoPlayer open(byte[] data, String name) {
+        return start(null, name, MediaFiles.open(data, name));
+    }
+
+    private static VideoPlayer start(File file, String name, Demuxer demuxer) {
         try {
-            return new VideoPlayer(file, demuxer);
+            return new VideoPlayer(file, name, demuxer);
         } catch (RuntimeException e) {
             demuxer.close();
             throw e;
@@ -132,6 +150,9 @@ public final class VideoPlayer implements AutoCloseable {
         return open(new File(path));
     }
 
+    /**
+     * The file being played, or null when it was opened from memory.
+     */
     public File getFile() {
         return file;
     }

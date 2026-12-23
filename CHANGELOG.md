@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `rengl-video`: `VideoPlayer.open(byte[], String)` plays a video that is already in memory, without writing it to disk. Formats of the system decoder, such as H.264, play from memory on Windows only. `VideoPlayer.getFile` is null for such a video. See [Playing from memory](docs/video/README.md#playing-from-memory).
 - `rengl-3d`: particles in a scene (`ParticleEffect3D`, `Particles3D`, `Node3D.setParticles`): camera-facing, with animated sheets, streaks and glow, fading softly where they meet a surface. See [Particles](docs/3d/effects.md#particles).
 - `rengl-3d`: `Decals` lays pictures onto models, such as burn marks where shots land or a ship's name, following corners and curves. `Node3D.setDecal` does it for a mesh of your own. See [Decals](docs/3d/effects.md#decals).
 - `rengl-3d`: `MaterialShader` puts your own GLSL into one scene material, which can also read what is behind the surface: shield ripples, glowing metal, heat shimmer. See [Shaders on a material](docs/3d/effects.md#shaders-on-a-material).

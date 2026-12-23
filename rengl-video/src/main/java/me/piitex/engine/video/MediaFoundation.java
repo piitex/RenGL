@@ -27,9 +27,9 @@ final class MediaFoundation {
     private MediaFoundation() {
     }
 
-    static final int RELEASE = 2;
+    static final int QUERY_INTERFACE = 0, RELEASE = 2;
     // IMFAttributes, which IMFMediaType and IMFSample extend
-    static final int GET_UINT32 = 7, GET_UINT64 = 8, GET_GUID = 10, GET_BLOB = 15, SET_UINT32 = 21, SET_UINT64 = 22, SET_GUID = 24;
+    static final int GET_UINT32 = 7, GET_UINT64 = 8, GET_GUID = 10, GET_BLOB = 15, SET_UINT32 = 21, SET_UINT64 = 22, SET_GUID = 24, SET_STRING = 25;
     // IMFSample
     static final int SAMPLE_CONVERT_TO_CONTIGUOUS = 41;
     // IMFMediaBuffer
@@ -60,6 +60,8 @@ final class MediaFoundation {
     static final String AUDIO = "73647561-0000-0010-8000-00aa00389b71";
     static final String RGB32 = "00000016-0000-0010-8000-00aa00389b71";
     static final String PCM = "00000001-0000-0010-8000-00aa00389b71";
+    static final String BYTESTREAM_CONTENT_TYPE = "fc358289-3cb6-460c-a424-b6681260375a";
+    static final String IID_ATTRIBUTES = "2cd2d921-c447-44a7-a13c-4adabfc247e3";
     static final String GUID_NULL = "00000000-0000-0000-0000-000000000000";
 
     private static final int MF_VERSION = 0x00020070; // SDK 2, API 0x70
@@ -68,12 +70,13 @@ final class MediaFoundation {
     private static final Linker LINKER = Linker.nativeLinker();
     private static final ConcurrentHashMap<FunctionDescriptor, MethodHandle> CALLS = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> COM_READY = new ThreadLocal<>();
-    private static final MethodHandle CO_INITIALIZE, MF_CREATE_MEDIA_TYPE, MF_CREATE_ATTRIBUTES, MF_CREATE_READER_FROM_URL;
+    private static final MethodHandle CO_INITIALIZE, MF_CREATE_MEDIA_TYPE, MF_CREATE_ATTRIBUTES, MF_CREATE_READER_FROM_URL,
+            SH_CREATE_MEM_STREAM, MF_CREATE_BYTE_STREAM, MF_CREATE_READER_FROM_BYTE_STREAM;
     private static final boolean AVAILABLE;
 
     static {
         boolean ok = false;
-        MethodHandle[] h = new MethodHandle[4];
+        MethodHandle[] h = new MethodHandle[7];
         try {
             if (System.getProperty("os.name").toLowerCase().contains("windows")) {
                 SymbolLookup ole = SymbolLookup.libraryLookup("ole32.dll", Arena.global());
@@ -84,6 +87,9 @@ final class MediaFoundation {
                 h[1] = fn(plat, "MFCreateMediaType", FunctionDescriptor.of(JAVA_INT, ADDRESS));
                 h[2] = fn(plat, "MFCreateAttributes", FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_INT));
                 h[3] = fn(rw, "MFCreateSourceReaderFromURL", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
+                h[4] = fn(SymbolLookup.libraryLookup("shlwapi.dll", Arena.global()), "SHCreateMemStream", FunctionDescriptor.of(ADDRESS, ADDRESS, JAVA_INT));
+                h[5] = fn(plat, "MFCreateMFByteStreamOnStream", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS));
+                h[6] = fn(rw, "MFCreateSourceReaderFromByteStream", FunctionDescriptor.of(JAVA_INT, ADDRESS, ADDRESS, ADDRESS));
                 comInitialize(h[0]);
                 ok = (int) startup.invokeExact(MF_VERSION, 0) >= 0; // MFSTARTUP_FULL
             }
@@ -95,6 +101,9 @@ final class MediaFoundation {
         MF_CREATE_MEDIA_TYPE = h[1];
         MF_CREATE_ATTRIBUTES = h[2];
         MF_CREATE_READER_FROM_URL = h[3];
+        SH_CREATE_MEM_STREAM = h[4];
+        MF_CREATE_BYTE_STREAM = h[5];
+        MF_CREATE_READER_FROM_BYTE_STREAM = h[6];
     }
 
     private static MethodHandle fn(SymbolLookup lookup, String name, FunctionDescriptor descriptor) {
@@ -209,6 +218,37 @@ final class MediaFoundation {
             throw new IllegalStateException(e);
         }
         return out.get(ADDRESS, 0);
+    }
+
+    /** An IMFSourceReader on a file in memory, which Windows copies. {@code contentType} may be null. */
+    static MemorySegment newReader(Arena a, byte[] data, String contentType, MemorySegment attributes) throws IOException {
+        MemorySegment out = a.allocate(8);
+        MemorySegment stream = MemorySegment.NULL, bytes = MemorySegment.NULL;
+        try {
+            try (Arena copy = Arena.ofConfined()) {
+                stream = (MemorySegment) SH_CREATE_MEM_STREAM.invokeExact(copy.allocateFrom(JAVA_BYTE, data), data.length);
+            }
+            if (isNull(stream)) throw new IOException("SHCreateMemStream failed");
+            check((int) MF_CREATE_BYTE_STREAM.invokeExact(stream, out), "MFCreateMFByteStreamOnStream");
+            bytes = out.get(ADDRESS, 0);
+            // There is no file name whose ending would say what this is.
+            if (contentType != null && call(bytes, QUERY_INTERFACE, D_KEY_PTR, guid(a, IID_ATTRIBUTES), out) >= 0) {
+                MemorySegment about = out.get(ADDRESS, 0);
+                int hr = call(about, SET_STRING, D_KEY_PTR, guid(a, BYTESTREAM_CONTENT_TYPE),
+                        a.allocateFrom(contentType, java.nio.charset.StandardCharsets.UTF_16LE));
+                release(about);
+                check(hr, "setting an attribute");
+            }
+            check((int) MF_CREATE_READER_FROM_BYTE_STREAM.invokeExact(bytes, attributes, out), "MFCreateSourceReaderFromByteStream");
+            return out.get(ADDRESS, 0);
+        } catch (IOException e) {
+            throw e;
+        } catch (Throwable e) {
+            throw new IllegalStateException(e);
+        } finally {
+            release(bytes); // The reader holds on to what it needs.
+            release(stream);
+        }
     }
 
     private static int invokeCreate(MethodHandle create, MemorySegment out) {

@@ -10,14 +10,14 @@ import java.nio.file.StandardOpenOption;
 
 /**
  * Random access to a media file that never holds more than a small window of it in memory, so a file of any size
- * opens as fast as a small one. Not thread-safe: each demuxer owns one and uses it from the decode thread only.
+ * opens as fast as a small one. Also reads a file that is already in memory, in place. Not thread-safe: each demuxer owns one and uses it from the decode thread only.
  */
 final class ByteSource implements AutoCloseable {
     private static final int WINDOW = 64 * 1024;
 
-    private final FileChannel channel;
+    private final FileChannel channel; // null when the whole file is the window
     private final long size;
-    private final ByteBuffer window = ByteBuffer.allocate(WINDOW);
+    private final ByteBuffer window;
     private long windowStart = -1;
     private int windowLength;
     private long position;
@@ -25,6 +25,16 @@ final class ByteSource implements AutoCloseable {
     ByteSource(File file) throws IOException {
         channel = FileChannel.open(file.toPath(), StandardOpenOption.READ);
         size = channel.size();
+        window = ByteBuffer.allocate(WINDOW);
+    }
+
+    /** Reads {@code data} itself, not a copy. */
+    ByteSource(byte[] data) {
+        channel = null;
+        size = data.length;
+        window = ByteBuffer.wrap(data);
+        windowStart = 0;
+        windowLength = data.length;
     }
 
     long size() {
@@ -49,7 +59,7 @@ final class ByteSource implements AutoCloseable {
      */
     void readFully(byte[] dst, int off, int len) throws IOException {
         if (position < 0 || position + len > size) throw new EOFException();
-        if (len >= WINDOW) {
+        if (channel != null && len >= WINDOW) {
             ByteBuffer target = ByteBuffer.wrap(dst, off, len);
             long at = position;
             while (target.hasRemaining()) {
@@ -72,6 +82,7 @@ final class ByteSource implements AutoCloseable {
     }
 
     private void fill() throws IOException {
+        if (channel == null) throw new EOFException();
         window.clear();
         int n = channel.read(window, position);
         if (n <= 0) throw new EOFException();
@@ -141,6 +152,6 @@ final class ByteSource implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
-        channel.close();
+        if (channel != null) channel.close();
     }
 }

@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.util.Arrays;
 
 /**
  * Recognises a video file from its first bytes (not its extension) and opens the matching demuxer.
@@ -42,6 +43,42 @@ final class MediaFiles {
                     + convertHint(file.getName()));
         } catch (IOException e) {
             throw new UncheckedIOException("Could not read video file: " + file, e);
+        }
+    }
+
+    /** Opens a file that is already in memory. Nothing of it is written to disk. */
+    static Demuxer open(byte[] data, String name) {
+        try {
+            byte[] head = Arrays.copyOf(data, 16);
+            if (AviDemuxer.matches(head)) return new AviDemuxer(new ByteSource(data), name);
+            double shift = 0;
+            Mp4Demuxer own = null;
+            if (Mp4Demuxer.matches(head)) {
+                own = new Mp4Demuxer(new ByteSource(data), name);
+                if (own.fullySupported() || !WinMediaSource.available()) {
+                    own.warnIfDegraded();
+                    return own;
+                }
+                shift = own.videoEditShift();
+            }
+            if (WinMediaSource.available()) {
+                try {
+                    Demuxer os = new WinMediaSource(data, name, own != null ? "video/mp4" : null, shift);
+                    if (own != null) own.close();
+                    return os;
+                } catch (UnsupportedOperationException e) {
+                    log.debug("The system cannot play {}: {}", name, e.getMessage());
+                }
+            }
+            if (own != null) {
+                own.warnIfDegraded();
+                return own;
+            }
+            throw new UnsupportedOperationException("Unsupported video format: " + name + " is " + container(head)
+                    + ". From memory RenGL plays AVI and MP4 files with Motion JPEG or uncompressed video and PCM audio, and on Windows anything the system can play. "
+                    + convertHint(name));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Could not read video: " + name, e);
         }
     }
 

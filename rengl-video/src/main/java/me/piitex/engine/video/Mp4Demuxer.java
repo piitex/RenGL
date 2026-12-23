@@ -110,12 +110,16 @@ final class Mp4Demuxer implements Demuxer {
     }
 
     Mp4Demuxer(File file) throws IOException {
-        src = new ByteSource(file);
-        name = file.getName();
+        this(new ByteSource(file), file.getName());
+    }
+
+    Mp4Demuxer(ByteSource source, String name) throws IOException {
+        src = source;
+        this.name = name;
         try {
             parseBoxes(0, src.size());
             pick();
-            if (video == null) throw new IOException("No video track in " + file.getName());
+            if (video == null) throw new IOException("No video track in " + name);
             buildInfo();
         } catch (IOException | RuntimeException e) {
             close();
