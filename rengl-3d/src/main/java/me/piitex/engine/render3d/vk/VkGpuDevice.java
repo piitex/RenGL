@@ -618,7 +618,20 @@ public final class VkGpuDevice implements GpuDevice {
     @Override
     public RenderPass beginPass(RenderTarget target, float r, float g, float b, float a) {
         if (!frameActive) throw new IllegalStateException("Call beginFrame() before beginPass()");
-        return new VkPass(this, (VkTarget) target, r, g, b, a);
+        return new VkPass(this, (VkTarget) target, CONTENTS_CLEAR, r, g, b, a);
+    }
+
+    @Override
+    public RenderPass beginKeptPass(RenderTarget target, float r, float g, float b, float a) {
+        if (!frameActive) throw new IllegalStateException("Call beginFrame() before beginKeptPass()");
+        return new VkPass(this, (VkTarget) target, CONTENTS_KEEP, r, g, b, a);
+    }
+
+    @Override
+    public RenderPass continuePass(RenderTarget target) {
+        if (!frameActive) throw new IllegalStateException("Call beginFrame() before continuePass()");
+        if (!target.isSampled()) throw new IllegalArgumentException("Only a sampled target can be drawn on in a second pass");
+        return new VkPass(this, (VkTarget) target, CONTENTS_CONTINUE, 0f, 0f, 0f, 0f);
     }
 
     @Override
@@ -882,8 +895,22 @@ public final class VkGpuDevice implements GpuDevice {
      *                  (needs {@code depth}, one sample, and {@link #canReadDepth})
      */
     long renderPass(boolean depth, int samples, boolean sampled, boolean hdr, boolean depthRead) {
+        return renderPass(depth, samples, sampled, hdr, depthRead, CONTENTS_CLEAR);
+    }
+
+    /**
+     * What a pass does with what is in its target: clear it and drop the depth and the samples afterwards, clear it and keep
+     * all of it for a pass that continues, or be that pass.
+     */
+    static final int CONTENTS_CLEAR = 0, CONTENTS_KEEP = 1, CONTENTS_CONTINUE = 2;
+
+    /**
+     * @param contents one of the {@code CONTENTS_} values. The passes that differ only in this are compatible with each other
+     */
+    long renderPass(boolean depth, int samples, boolean sampled, boolean hdr, boolean depthRead, int contents) {
+        boolean load = contents == CONTENTS_CONTINUE, keep = contents == CONTENTS_KEEP;
         int colorFormat = hdr ? HDR_FORMAT : COLOR_FORMAT;
-        int key = (samples << 3) | (hdr ? 4 : 0) | (sampled ? 2 : 0) | (depth ? 1 : 0) | (depthRead ? 1 << 20 : 0);
+        int key = (samples << 3) | (hdr ? 4 : 0) | (sampled ? 2 : 0) | (depth ? 1 : 0) | (depthRead ? 1 << 20 : 0) | contents << 21;
         Long existing = renderPasses.get(key);
         if (existing != null) return existing;
         boolean multisampled = samples > 1;
@@ -894,10 +921,11 @@ public final class VkGpuDevice implements GpuDevice {
             VkAttachmentDescription.Buffer attachments = VkAttachmentDescription.calloc(count, stack);
             attachments.get(0)
                     .format(colorFormat).samples(sampleBit)
-                    .loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR)
-                    .storeOp(multisampled ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE)
+                    .loadOp(load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR)
+                    .storeOp(multisampled && !keep ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE)
                     .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                    .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                    .initialLayout(!load ? VK_IMAGE_LAYOUT_UNDEFINED
+                            : sampled && !multisampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
                     .finalLayout(sampled && !multisampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
             if (multisampled) {
                 attachments.get(1)
@@ -910,9 +938,11 @@ public final class VkGpuDevice implements GpuDevice {
             if (depth) {
                 attachments.get(depthIndex)
                         .format(depthFormat).samples(sampleBit)
-                        .loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).storeOp(depthRead ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
+                        .loadOp(load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR)
+                        .storeOp(depthRead || keep ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE)
                         .stencilLoadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE).stencilStoreOp(VK_ATTACHMENT_STORE_OP_DONT_CARE)
-                        .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED)
+                        .initialLayout(!load ? VK_IMAGE_LAYOUT_UNDEFINED
+                                : depthRead ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
                         .finalLayout(depthRead ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             }
             VkAttachmentReference.Buffer color = VkAttachmentReference.calloc(1, stack)
@@ -938,7 +968,8 @@ public final class VkGpuDevice implements GpuDevice {
                     .dstStageMask(attachmentStages)
                     .srcAccessMask(VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT
                             | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
-                    .dstAccessMask(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+                    .dstAccessMask(VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+                            | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
             // Our colour writes (and the resolve, which happens at the same stage) are visible to whoever copies or
             // samples the image next.
             dependencies.get(1)

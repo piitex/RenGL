@@ -89,6 +89,7 @@ If you are new, read [Getting started](getting-started.md) and then [Architectur
 | [Scenes](3d/scenes.md) | `Scene3D`, `Node3D`, `Mesh`, `Material` (classic and PBR), `Light`, `Camera`, `OrbitControls`, picking and the math types |
 | [Scene files](3d/scene-files.md) | `Scene3DFile`: a scene built in the editor, saved as JSON and loaded by the game |
 | [Lighting](3d/lighting.md) | How lights add up, shadows, and the skybox |
+| [Effects](3d/effects.md) | Particles, decals, shaders on a material, lens flare, motion blur and light in the air |
 | [Models](3d/models.md) | `Model.load`: glTF, GLB, OBJ, FBX and Collada files |
 | [Animation](3d/animation.md) | Clips, `AnimationPlayer` and skinned meshes |
 | [Physics](3d/physics.md) | Rigid bodies: gravity, forces, inertia, collisions, friction and bounce, raycasts and triggers, mesh and hull colliders, joints, a character controller |

@@ -37,7 +37,7 @@ import static me.piitex.engine.render3d.scene.SceneShaders.*;
 final class SceneRenderer {
     private static final Logger log = LogManager.getLogger("Engine");
 
-    private static final int FRAME_BLOCK_SIZE = 64 + 16 * 4 + 16 + 16 * Scene3D.MAX_LIGHTS * 7 + SHADOW_VIEW_BYTES * MAX_SHADOW_VIEWS + 32 + 16 * 13;
+    private static final int FRAME_BLOCK_SIZE = 64 + 16 * 4 + 16 + 16 * Scene3D.MAX_LIGHTS * 7 + SHADOW_VIEW_BYTES * MAX_SHADOW_VIEWS + 32 + 16 * 13 + 32;
     private static final int SHADOW_BLOCK_SIZE = 64 + 16;
     private static final int INSTANCE_BYTES = INSTANCE_FLOATS * 4;
     /** A model matrix, which is what the previous-frame stream holds for each record. */
@@ -248,6 +248,14 @@ final class SceneRenderer {
         final List<GpuBuffer> sortedIndices = new ArrayList<>();
         PostPass post;
         GpuBuffer depthView;
+        /** The packed depth of the solid objects, for a scene drawn straight into the viewport's target (the post pass has its own). */
+        RenderTarget depth;
+        /** The values of the materials with a shader of their own, one block for each of them drawn this render call. */
+        final List<GpuBuffer> shaderBlocks = new ArrayList<>();
+        /** The camera and settings of the light in the air. */
+        GpuBuffer shaftsBlock;
+        /** A record for each particle in view, of every system. */
+        GpuBuffer particles;
         ClusterTextures cluster;
         /** The scene's meshes placed for ray queries, rebuilt every frame, or null until a scene with ray traced shadows is drawn. */
         RayScene rayScene;
@@ -274,10 +282,25 @@ final class SceneRenderer {
             for (GpuBuffer b : sortedIndices) if (b != null) b.close();
             if (post != null) post.close();
             if (depthView != null) depthView.close();
+            if (depth != null) depth.close();
+            for (GpuBuffer b : shaderBlocks) b.close();
+            if (particles != null) particles.close();
+            if (shaftsBlock != null) shaftsBlock.close();
             if (cluster != null) cluster.close();
             if (rayScene != null) rayScene.close();
             if (rayBlock != null) rayBlock.close();
             clusterLists.close();
+        }
+
+        /**
+         * A target for the packed depth of the solid objects, the size of the picture.
+         */
+        RenderTarget depthTarget(GpuDevice device, int width, int height) {
+            if (depth == null || depth.width() != width || depth.height() != height) {
+                if (depth != null) depth.close();
+                depth = device.createSampledTarget(width, height, true, false);
+            }
+            return depth;
         }
     }
 
@@ -363,6 +386,20 @@ final class SceneRenderer {
         double[] instanceStart;
     }
 
+    /** A particle system in view this frame, and where its particles are in the render call's buffer. */
+    private static final class ParticleDraw {
+        final Particles3D particles;
+        final Mat4 world;
+        final float distance;
+        int first;
+
+        ParticleDraw(Particles3D particles, Mat4 world, float distance) {
+            this.particles = particles;
+            this.world = world;
+            this.distance = distance;
+        }
+    }
+
     /** The colours {@link Scene3D#setLodDebugColors} gives each level. */
     private static final float[][] LOD_COLORS = {
             {1f, 1f, 1f}, {0.2f, 0.9f, 0.2f}, {1f, 0.9f, 0.1f}, {1f, 0.55f, 0.1f},
@@ -392,6 +429,9 @@ final class SceneRenderer {
         ClusterDag clusters; // drawn as virtual geometry: the GPU's lists of clusters in place of the mesh's triangles
         float clusterBias; // the node's level of detail bias, which every record of a group of clusters shares
         VirtualGeometry.Lists lists; // where this frame's lists are, once the clusters were picked
+        float distance; // of its last draw, for the see-through ones, which come far to near
+        int shader; // the material's own shader, as its place in the renderer's list, 0 for none
+        int shaderBlock; // with a shader, index into the render call's shader blocks
     }
 
     private final GpuDevice device;
@@ -401,7 +441,24 @@ final class SceneRenderer {
             VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4);
     private final VertexLayout skinLayout = VertexLayout.of(14, VertexLayout.Rate.VERTEX, VertexFormat.FLOAT4, VertexFormat.FLOAT4);
     private final VertexLayout uv2Layout = VertexLayout.of(12, VertexLayout.Rate.VERTEX, VertexFormat.FLOAT2);
-    private final Map<Integer, Pipeline> pipelines = new HashMap<>();
+    /** By key, with the material's own shader (its place in {@link #materialShaders}) in the upper half. */
+    private final Map<Long, Pipeline> pipelines = new HashMap<>();
+    /** The shaders materials brought, by number; the first is none. */
+    private final List<MaterialShader> materialShaders = new ArrayList<>(java.util.Collections.singletonList(null));
+    private final java.util.Set<Integer> brokenShaders = new java.util.HashSet<>();
+    /** What this frame's materials with a shader, and soft particles, read of the solid objects: their packed depth, and their picture. */
+    private GpuTexture sceneDepth, backdrop;
+    /** This frame's decals, in the order they are in the scene, and particle systems in view, far to near. */
+    private final List<Draw> decalDraws = new ArrayList<>();
+    private final List<ParticleDraw> particleDraws = new ArrayList<>();
+    private Pipeline particleBlend, particleAdd;
+    /** The shader of the light in the air follows the scene's custom falloffs, and how its shadows are worked out. */
+    private record ShaftKey(Variant variant, boolean rays) {
+    }
+
+    private final Map<ShaftKey, Pipeline> shaftPipelines = new HashMap<>();
+    private GpuBuffer particleQuad, particleQuadIndices;
+    private TextureData particleDot;
     private final List<Variant> variants = new ArrayList<>(List.of(Variant.NONE));
     private final java.util.Set<Integer> brokenVariants = new java.util.HashSet<>();
     private final Map<Skybox.Kind, Pipeline> skyPipelines = new HashMap<>();
@@ -500,7 +557,15 @@ final class SceneRenderer {
     }
 
     private Pipeline pipeline(int key) {
-        Pipeline existing = pipelines.get(key);
+        return pipeline(key, 0);
+    }
+
+    /**
+     * @param shader the material's own shader, as its place in {@link #materialShaders}; 0 for none
+     */
+    private Pipeline pipeline(int key, int shader) {
+        long id = ((long) shader << 32) | (key & 0xFFFFFFFFL);
+        Pipeline existing = pipelines.get(id);
         if (existing != null) return existing;
         boolean skinned = (key & KEY_SKINNED) != 0, uv2 = (key & KEY_UV2) != 0, morph = (key & KEY_MORPH) != 0;
         // The vertex buffers after the mesh's own, at bindings 1 and up: the instance stream, then the skin, then the
@@ -523,15 +588,20 @@ final class SceneRenderer {
             if (uv2) extra.add(uv2Layout);
             // Blended surfaces test against the depth buffer but don't write to it, so a see-through pixel never hides
             // something drawn after it.
-            desc = new PipelineDesc(vertex(skinned, uv2, morph), fragment((key >> KEY_ENV_SHIFT) & KEY_ENV_MASK, variants.get(key >> KEY_VARIANT_SHIFT).filters(),
-                    variants.get(key >> KEY_VARIANT_SHIFT).falloffs(), (key & KEY_CLUSTER) != 0, (key & KEY_RAY) != 0, (key & KEY_REFLECT) != 0,
+            Variant variant = variants.get(key >> KEY_VARIANT_SHIFT);
+            int env = (key >> KEY_ENV_SHIFT) & KEY_ENV_MASK;
+            String fragment = shader != 0
+                    ? fragment(env, variant.filters(), variant.falloffs(), (key & KEY_CLUSTER) != 0, (key & KEY_RAY) != 0, (key & KEY_REFLECT) != 0,
+                    (key & KEY_GI) != 0 ? GI_APPLY : GI_NONE, device.softwareRayTracing(), materialShaders.get(shader))
+                    : fragment(env, variant.filters(), variant.falloffs(), (key & KEY_CLUSTER) != 0, (key & KEY_RAY) != 0, (key & KEY_REFLECT) != 0,
                     (key & KEY_GI_TRACE) != 0 ? ((key & KEY_PATH_TRACE) != 0 ? GI_PATH : GI_TRACE) : (key & KEY_GI) != 0 ? GI_APPLY : GI_NONE,
-                    (key >> KEY_GUIDE_SHIFT) & KEY_GUIDE_MASK, device.softwareRayTracing()), meshLayout, true, (key & KEY_CULL) != 0, blend,
+                    (key >> KEY_GUIDE_SHIFT) & KEY_GUIDE_MASK, device.softwareRayTracing());
+            desc = new PipelineDesc(vertex(skinned, uv2, morph, shader != 0), fragment, meshLayout, true, (key & KEY_CULL) != 0, blend,
                     (key & KEY_MIRRORED) != 0, extra, (key & KEY_ADDITIVE) != 0, !blend)
                     .withTopology((key & KEY_LINES) != 0 ? PipelineDesc.Topology.LINES : PipelineDesc.Topology.TRIANGLES);
         }
         Pipeline created = device.createPipeline(desc);
-        pipelines.put(key, created);
+        pipelines.put(id, created);
         return created;
     }
 
@@ -559,7 +629,8 @@ final class SceneRenderer {
 
         float aspect = (float) target.width() / Math.max(1, target.height());
         Camera camera = scene.camera();
-        boolean postProcessed = scene.usesPostProcessing();
+        // A surface that shows what is behind it reads the picture so far, so that has to be one of ours.
+        boolean postProcessed = scene.usesPostProcessing() || (MaterialShader.anyBackdrop() && readsBackdrop(scene.root()));
         // How big to draw, and with which upscaler: decided first, since a temporal upscaler moves the camera.
         PostPass.Frame upFrame = null;
         if (postProcessed) {
@@ -567,7 +638,9 @@ final class SceneRenderer {
             upFrame = res.post.beginFrame(scene, target.width(), target.height());
         }
         boolean temporal = upFrame != null && upFrame.temporal();
-        writingTemporal = temporal ? res.post.temporal() : null;
+        // Motion blur needs to know where everything was, as a temporal upscaler does.
+        boolean tracking = temporal || (postProcessed && scene.getMotionBlur() > 0f);
+        writingTemporal = tracking ? res.post.temporal() : null;
         Mat4 view = camera.view();
         // Culling, shadows and the light grid use the camera as it is; only the picture is drawn with the jitter.
         Mat4 viewProj = camera.projection(aspect).mul(view);
@@ -606,7 +679,10 @@ final class SceneRenderer {
             drawOccluders(scene.root(), Mat4.identity());
             if (!occlusionBuffer.isEmpty()) occlusion = occlusionBuffer;
         }
+        decalDraws.clear();
+        particleDraws.clear();
         collect(scene.root(), Mat4.identity(), camera.getPosition(), planes, counts, opaque, blended);
+        particleDraws.sort((a, b) -> Float.compare(b.distance, a.distance));
         opaque.sort(Comparator.<Draw>comparingInt(d -> d.key).thenComparingInt(d -> System.identityHashCode(d.material))
                 .thenComparingInt(d -> System.identityHashCode(d.mesh)));
         blended.sort((a, b) -> Float.compare(b.distance, a.distance));
@@ -615,8 +691,10 @@ final class SceneRenderer {
         instanceScratch.clear();
         prevScratch.clear();
         List<Group> opaqueGroups = build(opaque, res, cursor);
+        List<Group> decalGroups = build(decalDraws, res, cursor);
         List<Group> blendedGroups = build(blended, res, cursor);
         uploadInstances(res, cursor[0]);
+        uploadParticles(res);
         boolean occludeClusters = clustersOn && scene.isVirtualGeometryOcclusion() && !occlusionBroken;
         boolean clustersDrawn;
         try (var section = device.timed("Virtual geometry")) {
@@ -673,28 +751,33 @@ final class SceneRenderer {
             }
         }
         int variant = variantFor(lights, split.local(), shadowFrame, env, clusters != null);
-        writeFrameBlock(res.frame, scene, lights, camera, drawViewProj, shadowFrame, env, variants.get(variant), postProcessed, clusters, lodBias, rayShadows);
+        writeFrameBlock(res.frame, scene, lights, camera, drawViewProj, shadowFrame, env, variants.get(variant), postProcessed, clusters, lodBias, rayShadows,
+                upFrame != null ? upFrame.renderWidth() : target.width(), upFrame != null ? upFrame.renderHeight() : target.height(), target.isBottomLeftOrigin());
         if (clusters != null) uploadClusters(res, clusters, split.local(), variants.get(variant));
         int fragmentBits = (env << KEY_ENV_SHIFT) | (variant << KEY_VARIANT_SHIFT) | (clusters != null ? KEY_CLUSTER : 0) | (rayShadows ? KEY_RAY : 0) | (rays.reflections() ? KEY_REFLECT : 0);
         if (sky != null) writeSky(res.sky, scene, camera, aspect, sky, postProcessed);
 
+        SceneReads reads = prepareShaders(res, List.of(opaqueGroups, decalGroups, blendedGroups), fragmentBits);
+
         Color bg = scene.getBackground();
-        int drawCalls = 0, drawnRecords = 0;
-        long triangles = 0;
-        int[] levelRecords = new int[Scene3D.Stats.LEVELS];
+        Tally tally = new Tally();
         // With bloom, occlusion or the look the scene goes into a target of its own first, in linear light, and the
         // viewport's target gets it tone mapped, with the effects.
         RenderTarget drawTarget = target;
-        boolean hasDepth = false;
+        boolean hasDepth = false, shafts = false;
         if (postProcessed) {
             // A temporal upscaler anti-aliases by itself, from the jitter.
             drawTarget = res.post.sceneTarget(upFrame, temporal ? 1 : target.samples());
-            if (scene.getAmbientOcclusion() > 0f || rays.gi()) {
-                try (var section = device.timed("Depth")) {
-                    depthPass(res, opaqueGroups, viewProj, camera);
-                }
-                hasDepth = true;
+            shafts = scene.getVolumetricLight() > 0f && !lights.isEmpty();
+            hasDepth = scene.getAmbientOcclusion() > 0f || rays.gi() || reads.distance() || shafts;
+        }
+        sceneDepth = backdrop = null;
+        if (hasDepth || reads.distance()) {
+            RenderTarget depth = postProcessed ? res.post.depthTarget() : res.depthTarget(device, target.width(), target.height());
+            try (var section = device.timed("Depth")) {
+                depthPass(res, opaqueGroups, viewProj, camera, depth);
             }
+            sceneDepth = depth.texture();
         }
         if (rays.reflections() || rays.gi()) writeRayBlock(res, scene, temporal);
         // The light that bounces: traced and filtered before the scene is drawn, which then reads it as its diffuse ambient light.
@@ -708,41 +791,55 @@ final class SceneRenderer {
         } else if (postProcessed) {
             res.post.dropGiHistory();
         }
-        try (var section = device.timed("Scene");
-             RenderPass pass = device.beginPass(drawTarget, bg.getR(), bg.getG(), bg.getB(), 1f)) {
-            if (sky != null) drawSky(pass, res, sky);
+        // What every program of the scene reads, bound once at the start of a pass.
+        LightClusters grid = clusters;
+        GpuTexture bounced = indirect;
+        java.util.function.Consumer<RenderPass> inputs = pass -> {
             pass.bindTexture(7, shadowFrame.plans().isEmpty() ? whiteTexture : atlas.texture());
             if (rayShadows || rays.reflections()) bindRayScene(pass, res.rayScene);
             if (rays.reflections()) {
                 pass.bindUniformBuffer(RAY_BLOCK_BINDING, res.rayBlock);
                 pass.bindTextures(RAY_TEXTURES_BINDING, rayTextureArray());
             }
-            if (indirect != null) pass.bindTexture(GI_BINDING, indirect);
+            if (bounced != null) pass.bindTexture(GI_BINDING, bounced);
             if (env >= ENV_CUBE) pass.bindTexture(8, gpuSky(sky));
-            if (clusters != null) {
+            if (grid != null) {
                 pass.bindTexture(11, res.cluster.lights);
                 pass.bindTexture(12, res.cluster.headers);
                 pass.bindTexture(13, res.cluster.indices);
             }
-            int[] state = {-1, 0};
-            Material[] lastMaterial = {null};
-            for (List<Group> list : List.of(opaqueGroups, blendedGroups)) {
-                for (Group group : list) {
-                    if (!group.inView || group.viewCount == 0) continue;
-                    // What is see-through is lit by the sky as ever: the picture holds the surface behind it.
-                    drawGroup(pass, res, group, state, lastMaterial, false, indirect != null && list == opaqueGroups ? fragmentBits | KEY_GI : fragmentBits, null);
-                    drawCalls++;
-                    drawnRecords += group.viewCount;
-                    if (group.lists == null && !group.mesh.isLines()) {
-                        triangles += (long) (group.impostor != null ? 2 : group.mesh.indexCount() / 3) * group.viewCount;
-                    }
-                    levelRecords[Math.min(group.level, Scene3D.Stats.LEVELS - 1)] += group.viewCount;
+        };
+        // What is see-through is lit by the sky as ever: the picture of the bounced light holds the surface behind it.
+        int solidBits = indirect != null ? fragmentBits | KEY_GI : fragmentBits;
+        try (var section = device.timed("Scene")) {
+            try (RenderPass pass = reads.backdrop() ? device.beginKeptPass(drawTarget, bg.getR(), bg.getG(), bg.getB(), 1f)
+                    : device.beginPass(drawTarget, bg.getR(), bg.getG(), bg.getB(), 1f)) {
+                if (sky != null) drawSky(pass, res, sky);
+                inputs.accept(pass);
+                int[] state = {-1, 0};
+                Material[] lastMaterial = {null};
+                drawGroups(pass, res, opaqueGroups, state, lastMaterial, solidBits, tally);
+                drawGroups(pass, res, decalGroups, state, lastMaterial, solidBits, tally);
+                if (!reads.backdrop()) drawSeeThrough(pass, res, blendedGroups, state, lastMaterial, fragmentBits, tally);
+            }
+            if (reads.backdrop()) {
+                // The solid things are done: a copy of their picture is what the surfaces that show it read.
+                backdrop = res.post.copyScene();
+                try (RenderPass pass = device.continuePass(drawTarget)) {
+                    inputs.accept(pass);
+                    drawSeeThrough(pass, res, blendedGroups, new int[]{-1, 0}, new Material[]{null}, fragmentBits, tally);
                 }
             }
         }
-        if (temporal) {
+        long triangles = tally.triangles;
+        if (tracking) {
             try (var section = device.timed("Motion vectors")) {
                 velocityPass(res, opaqueGroups, drawViewProj, viewProj, camera, upFrame);
+            }
+        }
+        if (shafts) {
+            try (var section = device.timed("Volumetric light")) {
+                shaftsPass(res, scene, camera, aspect, variants.get(variant), shadowFrame.plans().isEmpty() ? whiteTexture : atlas.texture(), rayShadows, temporal);
             }
         }
         PostPass.Guides guides = null;
@@ -753,7 +850,7 @@ final class SceneRenderer {
         }
         if (postProcessed) {
             try (var section = device.timed("Post processing")) {
-                boolean traced = res.post.apply(target, PostPass.Settings.of(scene, aspect), hasDepth, upFrame, temporal, camera, delta,
+                boolean traced = res.post.apply(target, PostPass.Settings.of(scene, aspect), hasDepth, upFrame, tracking, shafts, camera, delta,
                         rays.occlusion() ? res.rayScene : null, temporal ? (int) (frame & 7) : 0, guides);
                 scene.setUsingRayTracedAmbientOcclusion(traced);
             }
@@ -766,12 +863,182 @@ final class SceneRenderer {
         scene.setUsingVirtualGeometry(clustersDrawn);
         // The GPU counts the triangles of clusters; what it counted a few frames ago is the best there is now.
         if (clustersDrawn) triangles += res.clusterLists.triangles;
-        if (temporal) res.post.temporal().endFrame(viewProj.toArray());
+        if (tracking) res.post.temporal().endFrame(viewProj.toArray());
         writingTemporal = null;
-        scene.setStats(new Scene3D.Stats(counts[0], counts[1], drawnRecords, drawCalls,
+        scene.setStats(new Scene3D.Stats(counts[0], counts[1], tally.records, tally.calls,
                 shadowFrame.viewCount(), shadowFrame.atlasWidth(), shadowFrame.atlasHeight(), clusters == null ? 0 : split.local().size(), counts[2], glowCount,
-                triangles, levelRecords));
+                triangles, tally.levels));
         if (frame % SWEEP_EVERY == 0) sweep();
+    }
+
+    /** What the scene pass drew, for the scene's statistics. */
+    private static final class Tally {
+        int calls, records;
+        long triangles;
+        final int[] levels = new int[Scene3D.Stats.LEVELS];
+    }
+
+    private void drawGroups(RenderPass pass, Resources res, List<Group> groups, int[] state, Material[] lastMaterial, int fragmentBits, Tally tally) {
+        for (Group group : groups) drawCounted(pass, res, group, state, lastMaterial, fragmentBits, tally);
+    }
+
+    private void drawCounted(RenderPass pass, Resources res, Group group, int[] state, Material[] lastMaterial, int fragmentBits, Tally tally) {
+        if (!group.inView || group.viewCount == 0) return;
+        drawGroup(pass, res, group, state, lastMaterial, false, fragmentBits, null);
+        tally.calls++;
+        tally.records += group.viewCount;
+        if (group.lists == null && !group.mesh.isLines()) {
+            tally.triangles += (long) (group.impostor != null ? 2 : group.mesh.indexCount() / 3) * group.viewCount;
+        }
+        tally.levels[Math.min(group.level, Scene3D.Stats.LEVELS - 1)] += group.viewCount;
+    }
+
+    /**
+     * Draws the see-through surfaces and the particle systems, far to near together.
+     */
+    private void drawSeeThrough(RenderPass pass, Resources res, List<Group> groups, int[] state, Material[] lastMaterial, int fragmentBits, Tally tally) {
+        int next = 0;
+        for (Group group : groups) {
+            while (next < particleDraws.size() && particleDraws.get(next).distance >= group.distance) drawParticles(pass, res, particleDraws.get(next++), state, lastMaterial, tally);
+            drawCounted(pass, res, group, state, lastMaterial, fragmentBits, tally);
+        }
+        while (next < particleDraws.size()) drawParticles(pass, res, particleDraws.get(next++), state, lastMaterial, tally);
+    }
+
+    private void drawParticles(RenderPass pass, Resources res, ParticleDraw draw, int[] state, Material[] lastMaterial, Tally tally) {
+        ParticleEffect3D effect = draw.particles.getEffect();
+        pass.bindPipeline(effect.isAdditive() ? particleAdd : particleBlend);
+        pass.bindUniformBuffer(0, res.frame);
+        pass.bindTexture(ParticleShaders.TEXTURE_BINDING, gpuImage(effect.getTexture() != null ? effect.getTexture() : particleDot));
+        // White reads as nothing there, for effects that are not soft in a frame with no depth picture.
+        pass.bindTexture(SCENE_DEPTH_BINDING, sceneDepth != null ? sceneDepth : whiteTexture);
+        pass.bindVertexBuffer(0, particleQuad);
+        pass.bindVertexBuffer(1, res.particles);
+        pass.bindIndexBuffer(particleQuadIndices);
+        pass.drawIndexed(6, draw.particles.getAlive(), draw.first);
+        // The next surface binds everything of its own again.
+        state[0] = -1;
+        lastMaterial[0] = null;
+        tally.calls++;
+        tally.triangles += 2L * draw.particles.getAlive();
+    }
+
+    /**
+     * Writes the records of every particle in view into the render call's buffer, one system after the other.
+     */
+    private void uploadParticles(Resources res) {
+        if (particleDraws.isEmpty()) return;
+        if (particleBlend == null) {
+            VertexLayout corners = VertexLayout.of(VertexFormat.FLOAT2);
+            VertexLayout records = VertexLayout.of(1, VertexLayout.Rate.INSTANCE, VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4, VertexFormat.FLOAT4);
+            PipelineDesc desc = new PipelineDesc(ParticleShaders.VERTEX, ParticleShaders.FRAGMENT, corners, true, false, true, false, List.of(records), false, false);
+            particleAdd = device.createPipeline(desc.withAdditive(true));
+            particleQuad = smallBuffer(BufferType.VERTEX, b -> b.asFloatBuffer().put(new float[]{-1, -1, 1, -1, 1, 1, -1, 1}), 32);
+            particleQuadIndices = smallBuffer(BufferType.INDEX, b -> b.asIntBuffer().put(new int[]{0, 1, 2, 0, 2, 3}), 24);
+            particleDot = softDot();
+            particleBlend = device.createPipeline(desc);
+        }
+        int count = 0;
+        for (ParticleDraw draw : particleDraws) {
+            draw.first = count;
+            count += draw.particles.getAlive();
+        }
+        ByteBuffer data = MemoryUtil.memAlloc(count * Particles3D.RECORD_BYTES).order(ByteOrder.nativeOrder());
+        try {
+            for (ParticleDraw draw : particleDraws) draw.particles.write(data, draw.world, eye);
+            data.flip();
+            if (res.particles == null || res.particles.size() < data.remaining()) {
+                long size = Math.max(data.remaining(), res.particles == null ? 64L * Particles3D.RECORD_BYTES : res.particles.size() * 2);
+                if (res.particles != null) res.particles.close();
+                res.particles = device.createDynamicBuffer(BufferType.VERTEX, size);
+            }
+            res.particles.update(data);
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
+
+    private GpuBuffer smallBuffer(BufferType type, java.util.function.Consumer<ByteBuffer> fill, int bytes) {
+        ByteBuffer data = MemoryUtil.memAlloc(bytes).order(ByteOrder.nativeOrder());
+        try {
+            fill.accept(data);
+            return device.createBuffer(type, data);
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
+
+    /** What a particle with no picture looks like: a white dot that fades to nothing at its rim. */
+    private static TextureData softDot() {
+        int size = 64;
+        byte[] rgba = new byte[size * size * 4];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                double dx = (x + 0.5) / size * 2 - 1, dy = (y + 0.5) / size * 2 - 1, inside = Math.max(0, 1 - dx * dx - dy * dy);
+                int o = (y * size + x) * 4;
+                rgba[o] = rgba[o + 1] = rgba[o + 2] = (byte) 255;
+                rgba[o + 3] = (byte) Math.round(255 * inside * inside);
+            }
+        }
+        return new TextureData(size, size, rgba);
+    }
+
+    /** What the things drawn after the solid ones read of them: how far away they are, and their picture. */
+    private record SceneReads(boolean distance, boolean backdrop) {
+    }
+
+    private static boolean readsBackdrop(Node3D node) {
+        if (!node.isVisible()) return false;
+        Material material = node.getMaterial();
+        if (node.getMesh() != null && material != null && material.getShader() != null && material.getShader().usesBackdrop()) return true;
+        for (Node3D child : node.getChildren()) if (readsBackdrop(child)) return true;
+        return false;
+    }
+
+    /**
+     * Finds the groups in view whose material has a shader of its own, makes sure it compiles for them (one that does not is
+     * reported once and its objects are drawn with the plain material), and writes each material's values into a block.
+     */
+    private SceneReads prepareShaders(Resources res, List<List<Group>> lists, int fragmentBits) {
+        boolean distance = false, behind = false;
+        for (ParticleDraw draw : particleDraws) distance |= draw.particles.getEffect().getSoftness() > 0f;
+        Map<Material, Integer> blocks = null;
+        for (List<Group> list : lists) {
+            for (Group group : list) {
+                MaterialShader shader = group.material.getShader();
+                if (shader == null || !group.inView || group.viewCount == 0) continue;
+                int index = materialShaders.indexOf(shader);
+                if (index < 0) {
+                    index = materialShaders.size();
+                    materialShaders.add(shader);
+                }
+                if (brokenShaders.contains(index)) continue;
+                try {
+                    pipeline(group.key | fragmentBits, index); // compiles now, so a mistake shows up here and not in the middle of the draw
+                } catch (RuntimeException e) {
+                    brokenShaders.add(index);
+                    log.error("The material shader {} does not compile; its objects are drawn with the plain material.", shader.name(), e);
+                    continue;
+                }
+                if (blocks == null) blocks = new IdentityHashMap<>();
+                Integer block = blocks.get(group.material);
+                if (block == null) {
+                    block = blocks.size();
+                    blocks.put(group.material, block);
+                    if (res.shaderBlocks.size() <= block) res.shaderBlocks.add(device.createDynamicBuffer(BufferType.UNIFORM, SHADER_PARAMS_BYTES));
+                    float[] params = group.material.shaderParams();
+                    scratch.clear();
+                    for (int i = 0; i < MaterialShader.PARAMS * 4; i++) scratch.putFloat(params == null ? 0f : params[i]);
+                    scratch.flip();
+                    res.shaderBlocks.get(block).update(scratch);
+                }
+                group.shader = index;
+                group.shaderBlock = block;
+                distance |= shader.usesSceneDistance();
+                behind |= shader.usesBackdrop();
+            }
+        }
+        return new SceneReads(distance, behind);
     }
 
     /**
@@ -796,7 +1063,7 @@ final class SceneRenderer {
     }
 
     /**
-     * @param state        [0] the pipeline key in use, -1 for none
+     * @param state        [0] the pipeline key in use, -1 for none, and [1] the material shader it has, 0 for none
      */
     private void drawGroup(RenderPass pass, Resources res, Group group, int[] state, Material[] lastMaterial, boolean shadowPass, int fragmentBits, GpuBuffer shadowView) {
         drawGroup(pass, res, group, state, lastMaterial, shadowPass, fragmentBits, shadowView, false);
@@ -813,12 +1080,19 @@ final class SceneRenderer {
             return;
         }
         int key = shadowPass ? (group.key & (KEY_SKINNED | KEY_MORPH | occluderBits)) | KEY_SHADOW : group.key | fragmentBits;
+        // A material's own shader too is for the picture itself.
+        int shader = shadowPass || (fragmentBits & (KEY_GI_TRACE | (KEY_GUIDE_MASK << KEY_GUIDE_SHIFT))) != 0 ? 0 : group.shader;
         GpuMesh mesh = gpuMesh(group.mesh);
-        if (key != state[0]) {
-            pass.bindPipeline(pipeline(key));
+        if (key != state[0] || shader != state[1]) {
+            pass.bindPipeline(pipeline(key, shader));
             pass.bindUniformBuffer(0, shadowPass ? shadowView : res.frame);
             state[0] = key;
+            state[1] = shader;
             lastMaterial[0] = null;
+            if (shader != 0) {
+                if (sceneDepth != null) pass.bindTexture(SCENE_DEPTH_BINDING, sceneDepth);
+                if (backdrop != null) pass.bindTexture(BACKDROP_BINDING, backdrop);
+            }
         }
         if (group.joints >= 0) pass.bindUniformBuffer(1, res.joints.get(group.joints));
         if (group.morph >= 0) {
@@ -834,6 +1108,10 @@ final class SceneRenderer {
                 pass.bindTexture(5, material.getOcclusionTexture() == null ? whiteTexture : gpuImage(material.getOcclusionTexture()));
                 pass.bindTexture(6, material.getEmissiveTexture() == null ? whiteTexture : gpuImage(material.getEmissiveTexture()));
                 pass.bindTexture(HEIGHT_BINDING, material.getHeightTexture() == null ? whiteTexture : gpuImage(material.getHeightTexture()));
+                if (shader != 0) {
+                    pass.bindUniformBuffer(SHADER_PARAMS_BINDING, res.shaderBlocks.get(group.shaderBlock));
+                    pass.bindTexture(SHADER_TEXTURE_BINDING, material.getShaderTexture() == null ? whiteTexture : gpuImage(material.getShaderTexture()));
+                }
             }
             lastMaterial[0] = material;
         }
@@ -857,10 +1135,11 @@ final class SceneRenderer {
     private void drawCard(RenderPass pass, Resources res, Group group, int[] state, Material[] lastMaterial, int fragmentBits) {
         int key = KEY_IMPOSTOR | fragmentBits;
         GpuMesh quad = gpuMesh(impostorQuad);
-        if (key != state[0]) {
+        if (key != state[0] || state[1] != 0) {
             pass.bindPipeline(pipeline(key));
             pass.bindUniformBuffer(0, res.frame);
             state[0] = key;
+            state[1] = 0;
         }
         ImpostorAtlas atlas = group.impostor;
         atlas.lastUsed = frame;
@@ -958,7 +1237,7 @@ final class SceneRenderer {
         Mesh mesh = node.getMesh();
         if (node.isOccluder() && mesh != null && !mesh.isLines() && node.getSkin() == null && node.activeMorph() == null) {
             Material material = node.getMaterial() != null ? node.getMaterial() : DEFAULT_MATERIAL;
-            if (!material.isBlend() && material.getAlphaCutoff() <= 0f) {
+            if (!material.drawsBlended() && material.getAlphaCutoff() <= 0f) {
                 // The simplest level of detail is near enough for a picture this coarse, and cheaper to draw.
                 LodChain chain = mesh.getLods();
                 if (chain != null) mesh = chain.coarsest();
@@ -999,8 +1278,15 @@ final class SceneRenderer {
     private void collect(Node3D node, Mat4 parentWorld, Vec3 eye, float[] planes, int[] counts, List<Draw> opaque, List<Draw> blended) {
         if (!node.isVisible()) return;
         Mat4 world = parentWorld.mul(node.localMatrix());
+        Particles3D particles = node.getParticles();
+        if (particles != null && particles.getAlive() > 0) {
+            float[] s = particles.sphere(world);
+            if (ShadowPlanner.intersects(planes, s[0], s[1], s[2], s[3])) particleDraws.add(new ParticleDraw(particles, world, new Vec3(s[0], s[1], s[2]).sub(eye).length()));
+        }
         Mesh mesh = node.getMesh();
         if (mesh != null) {
+            // One that shows what is behind it needs that finished first, so it goes with the see-through surfaces.
+            boolean decal = node.isDecal() && (node.getMaterial() == null || node.getMaterial().getShader() == null || !node.getMaterial().getShader().readsScene());
             Draw draw = new Draw();
             draw.node = node;
             draw.mesh = mesh;
@@ -1014,7 +1300,7 @@ final class SceneRenderer {
             draw.mirrored = world.transformDirection(Vec3.X).cross(world.transformDirection(Vec3.UP))
                     .dot(world.transformDirection(Vec3.Z)) < 0f;
             boolean lines = mesh.isLines();
-            draw.cast = node.isCastShadow() && !draw.material.isBlend() && !lines;
+            draw.cast = node.isCastShadow() && !draw.material.drawsBlended() && !lines && !node.isDecal();
             draw.receive = node.isReceiveShadow();
             draw.morph = node.activeMorph();
             boolean skinned = node.getSkin() != null && mesh.isSkinned();
@@ -1026,7 +1312,7 @@ final class SceneRenderer {
             Instances instances = skinned ? null : node.getInstances();
             // Drawn from clusters, the GPU picks the detail of every part. A level of the chain is still picked: the clusters are
             // drawn while it is the full mesh, and the chain's simpler levels (and card) once the node is smaller than that.
-            ClusterDag dag = clustersOn && node.isVirtualGeometry() && !skinned && draw.morph == null && !lines && !draw.material.isBlend() ? mesh.clusters() : null;
+            ClusterDag dag = clustersOn && node.isVirtualGeometry() && !skinned && draw.morph == null && !lines && !draw.material.drawsBlended() ? mesh.clusters() : null;
             draw.clusters = dag;
             draw.clusterSource = dag;
             LodChain chain = lines || (!lodOn && node.getForcedLod() < 0) ? null : mesh.getLods();
@@ -1076,7 +1362,8 @@ final class SceneRenderer {
                 }
             }
             if (!draw.impostor) draw.key = drawKey(draw.material, draw.mesh, draw.mirrored, skinned, draw.morph);
-            draw.sortTriangles = node.isSortTriangles() && draw.material.isBlend() && !skinned && instances == null && draw.morph == null;
+            if (decal) draw.key |= KEY_BLEND;
+            draw.sortTriangles = node.isSortTriangles() && draw.material.drawsBlended() && !skinned && instances == null && draw.morph == null;
             if (draw.cast) {
                 draw.sphere = skinned ? skinSphere : worldSphere(world, mesh, instances);
                 draw.unbounded = draw.sphere == null || draw.morph != null || !node.isFrustumCulled();
@@ -1107,7 +1394,7 @@ final class SceneRenderer {
                 addInstanced(draw, world, mesh, instances, planes, eye, counts, opaque, blended, culls, chain, lastLevel, lastPick);
             } else {
                 counts[0]++;
-                List<Draw> into = draw.material.isBlend() ? blended : opaque;
+                List<Draw> into = decal ? decalDraws : draw.material.drawsBlended() ? blended : opaque;
                 into.add(draw);
                 if (ghostLevel >= 0) {
                     Draw ghost = draw.copy();
@@ -1135,7 +1422,7 @@ final class SceneRenderer {
      */
     private int drawKey(Material material, Mesh mesh, boolean mirrored, boolean skinned, float[] morph) {
         boolean gpuMorph = morph != null && gpuMorph(mesh, morph) != null;
-        return (material.isDoubleSided() ? 0 : KEY_CULL) | (material.isBlend() ? KEY_BLEND : 0) | (material.isAdditive() ? KEY_ADDITIVE : 0)
+        return (material.isDoubleSided() ? 0 : KEY_CULL) | (material.drawsBlended() ? KEY_BLEND : 0) | (material.isAdditive() ? KEY_ADDITIVE : 0)
                 | (mirrored && !skinned ? KEY_MIRRORED : 0) | (skinned ? KEY_SKINNED : 0) | (mesh.hasUvs2() && usesSecondUvs(material) ? KEY_UV2 : 0)
                 | (mesh.isLines() ? KEY_LINES : 0) | (gpuMorph ? KEY_MORPH : 0);
     }
@@ -1248,7 +1535,7 @@ final class SceneRenderer {
      * Whether a node may be drawn as its mesh's picture card: a card holds the mesh at rest, solid, in one material.
      */
     private boolean impostorAllowed(LodChain chain, Material material, boolean skinned, float[] morph) {
-        return chain != null && chain.hasImpostor() && !impostorBroken && !skinned && morph == null && !material.isBlend() && !material.isAdditive();
+        return chain != null && chain.hasImpostor() && !impostorBroken && !skinned && morph == null && !material.isBlend() && !material.isAdditive() && material.getShader() == null;
     }
 
     /**
@@ -1404,7 +1691,7 @@ final class SceneRenderer {
         float[] model = new float[16];
         int[] seen = new int[n];
         int visible = 0;
-        float[] distance = draw.material.isBlend() ? new float[n] : null;
+        float[] distance = draw.material.drawsBlended() ? new float[n] : null;
         Node3D node = draw.node;
         float cullSize = node.getCullScreenSize();
         // The level each instance draws, -1 for one too small to draw at all; null when they all draw the mesh itself.
@@ -1523,7 +1810,7 @@ final class SceneRenderer {
             draw.order = order;
             draw.visible = visible;
         }
-        (draw.material.isBlend() ? blended : opaque).add(draw);
+        (draw.material.drawsBlended() ? blended : opaque).add(draw);
     }
 
     /**
@@ -1599,7 +1886,7 @@ final class SceneRenderer {
                 shadow[s][sf[s]++] = i;
             }
         }
-        List<Draw> into = draw.material.isBlend() ? blended : opaque;
+        List<Draw> into = draw.material.drawsBlended() ? blended : opaque;
         for (int l = 0; l < levelCount; l++) {
             int[] seenHere = view[l], castHere = split ? new int[0] : shadow[l];
             if (seenHere.length + castHere.length > 0) {
@@ -1777,6 +2064,7 @@ final class SceneRenderer {
             boolean merge = last != null && !skinned && last.joints < 0 && last.vertices == null && draw.morph == null && !last.isolated && !hidden && !draw.sortTriangles && last.indices == null
                     && last.mesh == draw.mesh && last.material == draw.material && last.level == draw.level && (last.impostor != null) == draw.impostor
                     && last.key == draw.key && last.cast == draw.cast && last.inView == draw.inView
+                    && ((draw.key & KEY_BLEND) == 0 || !particlesBetween(last.distance, draw.distance))
                     && last.clusters == draw.clusters && (draw.clusters == null || last.clusterBias == draw.node.getLodBias());
             if (!merge) {
                 last = new Group();
@@ -1807,12 +2095,19 @@ final class SceneRenderer {
                 last.sphere = union(last.sphere, draw.sphere);
                 last.unbounded |= draw.unbounded;
             }
+            last.distance = draw.distance;
             writeRecords(draw, instances, skinned);
             last.count += count;
             last.viewCount += hidden ? draw.visible : count;
             cursor[0] += count;
         }
         return groups;
+    }
+
+    /** Whether a particle system is to be drawn after a see-through surface this far away and before one this near. */
+    private boolean particlesBetween(float far, float near) {
+        for (ParticleDraw p : particleDraws) if (p.distance < far && p.distance >= near) return true;
+        return false;
     }
 
     /**
@@ -2007,7 +2302,7 @@ final class SceneRenderer {
             b.putFloat(m.getEmissiveRed()).putFloat(m.getEmissiveGreen()).putFloat(m.getEmissiveBlue()).putFloat(flags);
             // The additive bit, and above it the change of level the record is in.
             int fade = draw.fades != null ? draw.fades[slot] : draw.fade;
-            b.putFloat(m.getNormalScale()).putFloat((m.isAdditive() ? 1f : 0f) + 2f * fade).putFloat(rotationCos).putFloat(rotationSin);
+            b.putFloat(m.getNormalScale()).putFloat((m.isAdditive() ? 1f : 0f) + 2f * fade + (draw.node.isDecal() ? DECAL_BIT : 0)).putFloat(rotationCos).putFloat(rotationSin);
             b.putFloat(m.getUvOffsetU()).putFloat(m.getUvOffsetV()).putFloat(m.getUvScaleU()).putFloat(m.getUvScaleV());
         }
     }
@@ -2294,6 +2589,35 @@ final class SceneRenderer {
     }
 
     /**
+     * Adds up the light that the air throws toward the camera, into the post pass's target for it, at half the size.
+     */
+    private void shaftsPass(Resources res, Scene3D scene, Camera camera, float aspect, Variant variant, GpuTexture shadows, boolean rayShadows, boolean temporal) {
+        RenderTarget into = res.post.shaftsTarget();
+        if (res.shaftsBlock == null) res.shaftsBlock = device.createDynamicBuffer(BufferType.UNIFORM, 48);
+        Vec3 forward = camera.getTarget().sub(camera.getPosition()).normalized(), side = forward.cross(camera.getUp()).normalized();
+        float tanY = (float) Math.tan(Math.toRadians(camera.getFovYDegrees()) * 0.5);
+        Vec3 right = side.mul(tanY * aspect), up = side.cross(forward).mul(tanY);
+        scratch.clear();
+        scratch.putFloat(1f / into.width()).putFloat(1f / into.height()).putFloat(scene.getVolumetricLight()).putFloat(scene.getVolumetricLightDistance());
+        scratch.putFloat(right.x()).putFloat(right.y()).putFloat(right.z()).putFloat(scene.getVolumetricLightDirectionality());
+        scratch.putFloat(up.x()).putFloat(up.y()).putFloat(up.z()).putFloat(temporal ? frame & 63 : 0);
+        scratch.flip();
+        res.shaftsBlock.update(scratch);
+        Pipeline pipeline = shaftPipelines.computeIfAbsent(new ShaftKey(variant, rayShadows), k -> device.createPipeline(new PipelineDesc(SKY_MOTION_VERTEX,
+                shafts(k.variant().falloffs(), k.rays(), device.softwareRayTracing()), VertexLayout.of(VertexFormat.FLOAT2), false, false, false)));
+        try (RenderPass pass = device.beginPass(into, 0f, 0f, 0f, 1f)) {
+            pass.bindPipeline(pipeline);
+            pass.bindUniformBuffer(0, res.frame);
+            pass.bindTexture(1, sceneDepth);
+            pass.bindTexture(7, shadows);
+            if (rayShadows) bindRayScene(pass, res.rayScene);
+            pass.bindUniformBuffer(SHADER_PARAMS_BINDING, res.shaftsBlock);
+            pass.bindVertexBuffer(0, skyTriangle);
+            pass.draw(3);
+        }
+    }
+
+    /**
      * Draws the solid objects in view again, with the jitter the scene was drawn with, into the post pass's velocity target:
      * how far each pixel moved since the last frame in its colour, and the depth in its depth buffer. The sky is drawn
      * first, as the far plane, with the motion of the camera's turning.
@@ -2367,18 +2691,18 @@ final class SceneRenderer {
     }
 
     /**
-     * Draws the solid objects in view from the camera into the post pass's depth target, packed the way the shadow map is
-     * (the distance along the view axis between the near and far plane), for ambient occlusion to read. The same shader and
+     * Draws the solid objects in view from the camera into a depth target, packed the way the shadow map is
+     * (the distance along the view axis between the near and far plane), for ambient occlusion and soft particles to read. The same shader and
      * geometry as the shadow pass, so skinned, morphed and instanced objects are all there.
      */
-    private void depthPass(Resources res, List<Group> groups, Mat4 viewProj, Camera camera) {
+    private void depthPass(Resources res, List<Group> groups, Mat4 viewProj, Camera camera, RenderTarget into) {
         if (res.depthView == null) res.depthView = device.createDynamicBuffer(BufferType.UNIFORM, SHADOW_BLOCK_SIZE);
         scratch.clear();
         viewProj.put(scratch);
         scratch.putFloat(1f).putFloat(camera.getNear()).putFloat(camera.getFar()).putFloat(0f);
         scratch.flip();
         res.depthView.update(scratch);
-        try (RenderPass pass = device.beginPass(res.post.depthTarget(), 1f, 1f, 1f, 1f)) {
+        try (RenderPass pass = device.beginPass(into, 1f, 1f, 1f, 1f)) {
             int[] state = {-1, 0};
             Material[] lastMaterial = {null};
             for (Group group : groups) {
@@ -2553,7 +2877,8 @@ final class SceneRenderer {
         return (float) Math.pow(Math.max(0f, srgb), 2.2);
     }
 
-    private void writeFrameBlock(GpuBuffer buffer, Scene3D scene, List<Light> lights, Camera camera, Mat4 viewProj, ShadowFrame shadows, int env, Variant variant, boolean linearOutput, LightClusters clusters, float lodBias, boolean rayShadows) {
+    private void writeFrameBlock(GpuBuffer buffer, Scene3D scene, List<Light> lights, Camera camera, Mat4 viewProj, ShadowFrame shadows, int env, Variant variant, boolean linearOutput, LightClusters clusters, float lodBias, boolean rayShadows,
+                                 int width, int height, boolean bottomLeft) {
         scratch.clear();
         viewProj.put(scratch);
         Vec3 eye = camera.getPosition();
@@ -2670,6 +2995,8 @@ final class SceneRenderer {
                 for (int i = 0; i < 3; i++) scratch.putFloat(0f).putFloat(0f).putFloat(0f).putFloat(0f);
             }
         }
+        scratch.putFloat(scene.time()).putFloat(camera.getNear()).putFloat(camera.getFar()).putFloat(0f);
+        scratch.putFloat(1f / width).putFloat(1f / height).putFloat(bottomLeft ? 1f : -1f).putFloat(0f);
         scratch.flip();
         buffer.update(scratch);
     }
@@ -2972,6 +3299,13 @@ final class SceneRenderer {
         for (Pipeline pipeline : velocityPipelines.values()) pipeline.close();
         velocityPipelines.clear();
         if (skyMotionPipeline != null) skyMotionPipeline.close();
+        for (Pipeline p : shaftPipelines.values()) p.close();
+        if (particleBlend != null) {
+            particleBlend.close();
+            particleAdd.close();
+            particleQuad.close();
+            particleQuadIndices.close();
+        }
         atlas.close();
         for (Map<Material, ImpostorAtlas> byMaterial : impostors.values()) for (ImpostorAtlas a : byMaterial.values()) a.close();
         impostors.clear();

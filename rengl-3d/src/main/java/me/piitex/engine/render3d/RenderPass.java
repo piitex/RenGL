@@ -2,7 +2,7 @@ package me.piitex.engine.render3d;
 
 /**
  * Draw commands into one {@link RenderTarget}. Made by {@link GpuDevice#beginPass}; the target is cleared when the pass
- * begins and the work is handed to the GPU by {@link #end()}.
+ * begins (except by {@link GpuDevice#continuePass}) and the work is handed to the GPU by {@link #end()}.
  * <p>
  * Shaders see uniform buffers and textures by the {@code binding} number in their GLSL. The projection a shader
  * applies is Vulkan-style: +Y up in clip space, depth from 0 (near) to 1 (far), on both backends.

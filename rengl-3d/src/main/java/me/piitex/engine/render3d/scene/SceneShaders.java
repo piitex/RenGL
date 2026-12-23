@@ -49,6 +49,9 @@ final class SceneShaders {
     /** The binding of a material's height map, after the ray tracing and light bounce bindings, which stay clear of the material's own. */
     static final int HEIGHT_BINDING = 19;
 
+    /** In a record's additive and level of detail number ({@code iExtra2.y}), above both: the mesh is a decal. */
+    static final int DECAL_BIT = 1 << 13;
+
     static final int MODE_CLASSIC = 0;
     static final int MODE_PBR = 1;
     static final int MODE_UNLIT = 2;
@@ -173,6 +176,8 @@ final class SceneShaders {
                 vec4 envTop;
                 vec4 envHorizon;
                 vec4 envBottom;
+                vec4 sceneInfo; // the scene's time in seconds, the near plane, the far plane
+                vec4 screen;    // one over the picture's size, and +1 where its rows run bottom-up (OpenGL), -1 where they run top-down
             };
             """;
 
@@ -180,6 +185,14 @@ final class SceneShaders {
      * The scene's own vertex shader. {@code skinned} adds the joint blend, which replaces the instance's model matrix.
      */
     static String vertex(boolean skinned, boolean uv2, boolean morph) {
+        return vertex(skinned, uv2, morph, false);
+    }
+
+    /**
+     * The same, and with {@code local} the fragment shader is given the place in the mesh's own space too, for a
+     * {@link MaterialShader}.
+     */
+    static String vertex(boolean skinned, boolean uv2, boolean morph, boolean local) {
         return "#version 450\n" + INPUTS + (uv2 ? UV2_INPUT : "") + (skinned ? SKIN_INPUTS : "") + (morph ? MORPH_INPUTS : "") + UV_TRANSFORM + FRAME_BLOCK + """
                 layout(location = 0) out vec3 vWorldPos;
                 layout(location = 1) out vec3 vNormal;
@@ -189,8 +202,9 @@ final class SceneShaders {
                 layout(location = 5) flat out vec4 vExtra;
                 layout(location = 6) flat out vec4 vExtra2;
                 layout(location = 7) out vec2 vUv1;
+                """ + (local ? "layout(location = 8) out vec3 vLocalPos;\n" : "") + """
                 void main() {
-                """ + morphed(morph) + (skinned ? """
+                """ + morphed(morph) + (local ? "vLocalPos = mPos;\n" : "") + (skinned ? """
                     mat4 skin = aWeights.x * joints[int(aJoints.x)] + aWeights.y * joints[int(aJoints.y)]
                               + aWeights.z * joints[int(aJoints.z)] + aWeights.w * joints[int(aJoints.w)];
                     vec4 world = skin * vec4(mPos, 1.0);
@@ -211,6 +225,13 @@ final class SceneShaders {
                     vExtra = iExtra;
                     vExtra2 = iExtra2;
                     gl_Position = viewProj * world;
+                    if (iExtra2.y > """ + (DECAL_BIT - 1) + """
+                .5) {
+                        // A decal lies in the surface it is on: its depth is that of the same point a little nearer to the camera,
+                        // which is at the same place in the picture.
+                        vec4 nearer = viewProj * vec4(mix(world.xyz, cameraPos.xyz, 0.002), 1.0);
+                        gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+                    }
                 }
                 """;
     }
@@ -479,6 +500,86 @@ final class SceneShaders {
         return source;
     }
 
+    /** The bindings of a {@link MaterialShader}: its material's values, its texture, the packed depth of the solid objects and their picture. */
+    static final int SHADER_PARAMS_BINDING = 20, SHADER_TEXTURE_BINDING = 21, SCENE_DEPTH_BINDING = 22, BACKDROP_BINDING = 23;
+    static final int SHADER_PARAMS_BYTES = MaterialShader.PARAMS * 16;
+
+    /**
+     * How far the solid object drawn at this pixel is along the view, from the picture the depth pass packs; a million where
+     * there is none.
+     */
+    static final String SCENE_DISTANCE = """
+            layout(set = 0, binding = """ + SCENE_DEPTH_BINDING + """
+            ) uniform sampler2D sceneDepth;
+            float sceneDistance() {
+                ivec2 at = clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(sceneDepth, 0) - 1);
+                float code = dot(texelFetch(sceneDepth, at, 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+                return code >= 0.9999 ? 1e6 : sceneInfo.y + code * (sceneInfo.z - sceneInfo.y);
+            }
+            """;
+
+    /**
+     * The scene's fragment shader with a material's own code in it: the surface is worked out first and handed to the code, and
+     * what it makes of it is then lit.
+     */
+    static String fragment(int env, List<CustomShadowFilter> filters, List<CustomLightFalloff> falloffs, boolean clustered, boolean rayTraced, boolean reflections, int gi,
+                           boolean soft, MaterialShader shader) {
+        String source = fragment(env, filters, falloffs, clustered, rayTraced, reflections, gi, GUIDE_NONE, soft, false);
+        String[][] swaps = {
+                {"//@SURFACE_FUNCTIONS", """
+                        layout(location = 8) in vec3 vLocalPos;
+                        layout(set = 0, binding = %d) uniform MaterialParams { vec4 param[%d]; };
+                        layout(set = 0, binding = %d) uniform sampler2D shaderTexture;
+                        struct Surface {
+                            vec3 color;
+                            float alpha;
+                            vec3 emissive;
+                            vec3 normal;
+                            float metallic;
+                            float roughness;
+                        };
+                        float surfaceDistance() {
+                            return dot(vWorldPos - cameraPos.xyz, cameraFwd.xyz);
+                        }
+                        """.formatted(SHADER_PARAMS_BINDING, MaterialShader.PARAMS, SHADER_TEXTURE_BINDING)
+                        + (shader.usesSceneDistance() ? SCENE_DISTANCE : "")
+                        + (!shader.usesBackdrop() ? "" : """
+                        layout(set = 0, binding = %d) uniform sampler2D backdropTexture;
+                        vec3 backdrop(vec2 offset) {
+                            vec2 at = gl_FragCoord.xy * screen.xy + vec2(offset.x, offset.y * screen.z);
+                            // The picture has the exposure in it already, and this surface is about to get it again.
+                            return textureLod(backdropTexture, at, 0.0).rgb / max(fogParams.y, 1e-4);
+                        }
+                        """.formatted(BACKDROP_BINDING))
+                        + "void materialSurface(inout Surface s, vec2 uv, vec3 worldPos, vec3 localPos, vec3 viewDir, float time) {\n"
+                        + shader.glsl() + "\n}\n"},
+                {"//@SURFACE_CODE", """
+                        Surface surface;
+                        surface.color = albedo;
+                        surface.alpha = alpha;
+                        vec4 surfaceMr = texture(metalRoughTexture, uvMetalRough, cameraFwd.w);
+                        surface.metallic = mode == 1 ? clamp(vParams.x * surfaceMr.b, 0.0, 1.0) : 0.0;
+                        surface.roughness = mode == 1 ? clamp(vParams.y * surfaceMr.g, 0.04, 1.0) : 1.0;
+                        surface.emissive = mode == 1 ? vExtra.xyz * pow(texture(emissiveTexture, uvEmissive, cameraFwd.w).rgb, vec3(2.2)) : vec3(0.0);
+                        surface.normal = normalize(vNormal);
+                        if (!gl_FrontFacing) surface.normal = -surface.normal;
+                        vec3 surfaceNormal = surface.normal;
+                        materialSurface(surface, uvBase, vWorldPos, vLocalPos, normalize(cameraPos.xyz - vWorldPos), sceneInfo.x);
+                        albedo = max(surface.color, vec3(0.0));
+                        alpha = clamp(surface.alpha, 0.0, 1.0);
+                        """},
+                {"//@SURFACE_NORMAL", "n = normalize(n + (surface.normal - surfaceNormal));"},
+                {"//@SURFACE_PBR", "roughness = clamp(surface.roughness, 0.04, 1.0);\nmetallic = clamp(surface.metallic, 0.0, 1.0);"},
+                {EMISSIVE, ""},
+                {"//@SURFACE_LIT", "lit += max(surface.emissive, vec3(0.0));"},
+                {"if (fog.a > 0.0) {", shader.usesBackdrop() ? "if (false) {" : "if (fog.a > 0.0) {"}};
+        for (String[] swap : swaps) source = swap(source, swap[0], swap[1]);
+        return source;
+    }
+
+    /** The light a physically based surface gives off by itself. */
+    private static final String EMISSIVE = "lit += vExtra.xyz * pow(texture(emissiveTexture, uvEmissive, cameraFwd.w).rgb, vec3(2.2));";
+
     private static String fragmentSource(int env, List<CustomShadowFilter> filters, List<CustomLightFalloff> falloffs, boolean clustered, boolean rayTraced, boolean reflections, int gi,
                                          int guide, boolean soft) {
         boolean tracingGi = gi == GI_TRACE || gi == GI_PATH;
@@ -582,8 +683,23 @@ final class SceneShaders {
                         "lit = occlusion * (giDiffuse(n) * diffuseColor + ambient.rgb * f0 * mix(1.0, 0.3, roughness));");
     }
 
+    /**
+     * The shader that adds up the light in the air ({@link LensShaders#SHAFTS}): the scene's own functions for what light reaches a
+     * point, without the surface they are for, and with one look at the shadow map each time, since there are many.
+     */
+    static String shafts(List<CustomLightFalloff> falloffs, boolean rayTraced, boolean soft) {
+        String source = fragmentSource(0, List.of(), falloffs, false, rayTraced, false, GI_NONE, GUIDE_NONE, soft);
+        int end = source.indexOf("float distributionGGX(");
+        if (end < 0) throw new IllegalStateException("The scene shader no longer has its reflection functions after its lights");
+        source = swap(source.substring(0, end), "return filterShadow(int(info.z + 0.5), uv, depth - bias, shadowGlobal.xy, info.w);", "return shadowLit(uv, depth - bias);");
+        // No surface: nothing comes from a vertex shader, and there are no textures but the shadow map.
+        source = source.replaceAll("layout\\(location = \\d+\\) (flat )?in \\w+ \\w+;", "")
+                .replaceAll("layout\\(set = 0, binding =\\s*([2-6]|" + HEIGHT_BINDING + ")\\s*\\) uniform sampler2D \\w+;", "");
+        return source + LensShaders.SHAFTS;
+    }
+
     private static String swap(String text, String from, String to) {
-        if (!text.contains(from)) throw new IllegalStateException("The ambient light shader no longer has: " + from);
+        if (!text.contains(from)) throw new IllegalStateException("The scene shader no longer has: " + from);
         return text.replace(from, to);
     }
 
@@ -1255,6 +1371,8 @@ final class SceneShaders {
                 return 1.0;
             }
 
+            //@SURFACE_FUNCTIONS
+
             void main() {
                 int mode = int(vParams.z + 0.5);
                 int flags = int(vExtra.w + 0.5);
@@ -1297,9 +1415,10 @@ final class SceneShaders {
                 vec4 tex = texture(baseTexture, uvBase, cameraFwd.w);
                 vec3 albedo = pow(tex.rgb * vTint.rgb, vec3(2.2));
                 float alpha = tex.a * vTint.a;
+                //@SURFACE_CODE
                 if (alpha < vParams.w) discard;
                 // A node changing level of detail draws both levels for a moment, each in the pixels the other leaves.
-                int lodFade = int(vExtra2.y + 0.5) >> 1;
+                int lodFade = (int(vExtra2.y + 0.5) >> 1) & 4095;
                 if (lodFade != 0) {
                     float share = float((lodFade >> 4) & 255) / 255.0;
                     vec2 cell = gl_FragCoord.xy + float((lodFade >> 1) & 7) * vec2(5.588238, 3.149);
@@ -1333,6 +1452,7 @@ final class SceneShaders {
                         tn.xy *= vExtra2.x;
                         n = normalize(mat3(t * invMax, b * invMax, n) * tn);
                     }
+                    //@SURFACE_NORMAL
                     //@GI_OUTPUT
                     vec3 v = normalize(cameraPos.xyz - vWorldPos);
                     int count = int(params.x);
@@ -1342,6 +1462,7 @@ final class SceneShaders {
                         vec4 mr = texture(metalRoughTexture, uvMetalRough, cameraFwd.w);
                         float roughness = clamp(vParams.y * mr.g, 0.04, 1.0);
                         float metallic = clamp(vParams.x * mr.b, 0.0, 1.0);
+                        //@SURFACE_PBR
                         float occlusion = texture(occlusionTexture, uvOcclusion, cameraFwd.w).r;
                         vec3 f0 = mix(vec3(0.04), albedo, metallic);
                         vec3 diffuseColor = albedo * (1.0 - metallic);
@@ -1391,6 +1512,7 @@ final class SceneShaders {
                         //@CLUSTER_CLASSIC
                     }
                 }
+                //@SURFACE_LIT
                 if (fog.a > 0.0) {
                     float dist = length(cameraPos.xyz - vWorldPos);
                     float height = 0.5 * (cameraPos.y + vWorldPos.y);

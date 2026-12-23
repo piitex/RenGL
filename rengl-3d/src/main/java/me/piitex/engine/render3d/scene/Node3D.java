@@ -45,6 +45,8 @@ public final class Node3D {
     private Instances instances;
     private Skin skin;
     private MorphState morph;
+    private Particles3D particles;
+    private boolean decal;
 
     /**
      * The blend-shape weights of a node, held apart so that the nodes of one multi-part mesh can share them.
@@ -355,6 +357,34 @@ public final class Node3D {
         return this;
     }
 
+    public Particles3D getParticles() {
+        return particles;
+    }
+
+    /**
+     * Makes this node let particles go, from where it is: smoke, sparks, an engine's exhaust. Null (the default) for none. The
+     * node needs no mesh.
+     */
+    public Node3D setParticles(Particles3D particles) {
+        this.particles = particles;
+        return this;
+    }
+
+    public boolean isDecal() {
+        return decal;
+    }
+
+    /**
+     * Draws this node's mesh over the solid surface it lies on, as {@link Decals} does with the ones it makes: blended by its
+     * alpha, a hair nearer to the camera than it is so that the two do not flicker, after the solid objects and before the
+     * see-through ones, in the order the nodes are in the scene. For flat pictures you place yourself, such as markings on a
+     * runway. It casts no shadow.
+     */
+    public Node3D setDecal(boolean decal) {
+        this.decal = decal;
+        return this;
+    }
+
     public Vec3 getPosition() {
         return position;
     }
@@ -523,6 +553,8 @@ public final class Node3D {
         c.virtualGeometry = virtualGeometry;
         c.instances = instances == null ? null : instances.copy();
         c.skin = skin;
+        c.particles = particles == null ? null : particles.fresh();
+        c.decal = decal;
         if (morph != null) {
             // Parts that shared their weights still share them, in the copy.
             c.morph = morphs.computeIfAbsent(morph, m -> {

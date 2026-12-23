@@ -139,7 +139,7 @@ final class RayWorld {
     private static boolean solid(Node3D node, Mesh mesh, boolean everything) {
         if ((!everything && !node.isCastShadow()) || mesh.isLines() || node.getSkin() != null || node.activeMorph() != null) return false;
         Material material = node.getMaterial();
-        return material == null || (!material.isBlend() && material.getAlphaCutoff() <= 0f);
+        return material == null || (!material.drawsBlended() && material.getAlphaCutoff() <= 0f);
     }
 
     /**

@@ -170,6 +170,30 @@ final class Bvh {
     }
 
     /**
+     * The triangles whose node's box touches a box {min xyz, max xyz}: every one that reaches into it, and a few near it.
+     */
+    int[] overlapping(float[] b) {
+        int[] found = new int[16];
+        int n = 0;
+        int[] stack = new int[64];
+        int top = 0;
+        stack[top++] = 0;
+        while (top > 0) {
+            int node = stack[--top], o = node * 6;
+            if (box[o] > b[3] || box[o + 3] < b[0] || box[o + 1] > b[4] || box[o + 4] < b[1] || box[o + 2] > b[5] || box[o + 5] < b[2]) continue;
+            if (count[node] == 0) {
+                stack[top++] = first[node] + 1;
+                stack[top++] = first[node];
+            } else {
+                if (n + count[node] > found.length) found = java.util.Arrays.copyOf(found, Math.max(found.length * 2, n + count[node]));
+                System.arraycopy(order, first[node], found, n, count[node]);
+                n += count[node];
+            }
+        }
+        return java.util.Arrays.copyOf(found, n);
+    }
+
+    /**
      * 1/d, with a huge number for a zero component so the slab test never multiplies zero by infinity.
      */
     private static float invert(float d) {

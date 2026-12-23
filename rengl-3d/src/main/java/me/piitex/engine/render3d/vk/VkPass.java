@@ -29,10 +29,12 @@ final class VkPass implements RenderPass {
     private boolean ended;
     private final int timing;
 
-    VkPass(VkGpuDevice device, VkTarget target, float r, float g, float b, float a) {
+    VkPass(VkGpuDevice device, VkTarget target, int contents, float r, float g, float b, float a) {
         this.device = device;
         this.target = target;
         this.renderPass = device.renderPass(target.hasDepth(), target.samples(), target.sampled(), target.hdr(), target.readableDepth());
+        // Differs only in what is loaded and stored, so the framebuffer and the pipelines made for the ordinary one fit it.
+        long begun = device.renderPass(target.hasDepth(), target.samples(), target.sampled(), target.hdr(), target.readableDepth(), contents);
         cmd = device.allocateFrameCommandBuffer();
         try (MemoryStack stack = stackPush()) {
             VkGpuDevice.check(vkBeginCommandBuffer(cmd, VkCommandBufferBeginInfo.calloc(stack).sType$Default()
@@ -44,7 +46,7 @@ final class VkPass implements RenderPass {
             if (target.hasDepth()) clears.get(target.depthAttachment()).depthStencil().depth(1f).stencil(0);
 
             VkRenderPassBeginInfo begin = VkRenderPassBeginInfo.calloc(stack).sType$Default()
-                    .renderPass(renderPass)
+                    .renderPass(begun)
                     .framebuffer(target.framebuffer)
                     .renderArea(area -> area.extent().width(target.width()).height(target.height()))
                     .pClearValues(clears);

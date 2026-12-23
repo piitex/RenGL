@@ -218,6 +218,20 @@ texture belongs to the target and is freed with it.
 To see how long your passes take on the GPU, name them with `device.timed` and read the window's
 [performance monitor](../core/performance.md#gpu-sections).
 
+### Continuing a pass
+
+To read a target's picture and then draw more into it, start with `beginKeptPass`, close it, and go on with `continuePass` in the
+same frame. The colour, depth and samples are all still there:
+
+```java nocompile
+try (RenderPass pass = device.beginKeptPass(target, 0f, 0f, 0f, 1f)) { /* solid things */ }
+// copy target.texture() into another target with a pass of its own
+try (RenderPass pass = device.continuePass(target)) { /* glass that reads the copy */ }
+```
+
+It is for targets made with `createSampledTarget`. Keeping costs a little memory traffic with multisampling, so use `beginPass`
+where nothing follows.
+
 ### Anti-aliasing
 
 A target made with `samples` greater than 1 is drawn into a multisampled image, and the pass resolves it into the

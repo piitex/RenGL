@@ -60,14 +60,16 @@ final class PostPass {
     record Settings(float bloom, float bloomThreshold, float bloomRadius, int toneMap,
                     float saturation, float contrast, float[] shadowTint, float[] highlightTint,
                     float chromaticAberration, float vignette, float occlusion, float occlusionRadius,
-                    float tanHalfFovX, float tanHalfFovY, float near, float far) {
+                    float tanHalfFovX, float tanHalfFovY, float near, float far,
+                    float flare, float flareThreshold, float flareStreak, float motionBlur) {
         static Settings of(Scene3D scene, float aspect) {
             Camera camera = scene.camera();
             float tanY = (float) Math.tan(Math.toRadians(camera.getFovYDegrees()) * 0.5);
             return new Settings(scene.getBloom(), scene.getBloomThreshold(), scene.getBloomRadius(), scene.getToneMapping().ordinal(),
                     scene.getSaturation(), scene.getContrast(), rgb(scene.getShadowTint()), rgb(scene.getHighlightTint()),
                     scene.getChromaticAberration(), scene.getVignette(), scene.getAmbientOcclusion(), scene.getAmbientOcclusionRadius(),
-                    tanY * aspect, tanY, camera.getNear(), camera.getFar());
+                    tanY * aspect, tanY, camera.getNear(), camera.getFar(),
+                    scene.getLensFlare(), scene.getLensFlareThreshold(), scene.getLensFlareStreak(), scene.getMotionBlur());
         }
 
         private static float[] rgb(me.piitex.engine.ui.color.Color c) {
@@ -116,6 +118,13 @@ final class PostPass {
                 soft = soft * soft / (4.0 * a.w + 1e-5);
                 float keep = max(soft, peak - a.z) / max(peak, 1e-4);
                 outColor = vec4(c * keep, 1.0);
+            }
+            """;
+
+    /** The picture as it is. */
+    private static final String COPY = HEAD + """
+            void main() {
+                outColor = texture(src, gl_FragCoord.xy * a.xy);
             }
             """;
 
@@ -345,11 +354,34 @@ final class PostPass {
      * a.z is the strength of the glow, a.w the tone mapper (see {@code Scene3D#setToneMapping}); b is the saturation,
      * contrast, colour fringe and vignette; c holds the shadow tint and the occlusion strength; d the highlight tint.
      */
-    private static final String COMPOSITE = HEAD.replace("layout(location = 0) out", """
+    private static final String COMPOSITE = HEAD.replace("vec4 d;", "vec4 d;\n    vec4 e;").replace("layout(location = 0) out", """
+            layout(set = 0, binding = 5) uniform sampler2D flare;
+            layout(set = 0, binding = 6) uniform sampler2D shafts;
+            layout(set = 0, binding = 7) uniform sampler2D solid;
             layout(set = 0, binding = 2) uniform sampler2D wide;
             layout(set = 0, binding = 3) uniform sampler2D tight;
             layout(set = 0, binding = 4) uniform sampler2D occlusion;
             layout(location = 0) out""") + SceneShaders.TONE_MAP + """
+            // The light in the air, from the four texels around that are about as far away as this pixel, so a beam behind a post
+            // does not spill over the post's edge.
+            vec3 shaftsAt(vec2 uv) {
+                ivec2 full = textureSize(solid, 0), size = textureSize(shafts, 0);
+                float code = dot(texelFetch(solid, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
+                float far = code >= 0.9999 ? 60000.0 : e.z + code * (e.w - e.z);
+                vec2 t = uv * vec2(size) - 0.5, f = fract(t);
+                ivec2 base = ivec2(floor(t));
+                vec3 sum = vec3(0.0);
+                float total = 0.0;
+                for (int i = 0; i < 4; i++) {
+                    ivec2 o = ivec2(i & 1, i >> 1);
+                    vec4 s = texelFetch(shafts, clamp(base + o, ivec2(0), size - 1), 0);
+                    float w = (o.x == 0 ? 1.0 - f.x : f.x) * (o.y == 0 ? 1.0 - f.y : f.y) + 1e-3;
+                    w /= 1e-3 + abs(s.a - far) / far;
+                    sum += s.rgb * w;
+                    total += w;
+                }
+                return sum / total;
+            }
             void main() {
                 vec2 uv = gl_FragCoord.xy * a.xy;
                 vec2 centre = uv - 0.5;
@@ -361,7 +393,10 @@ final class PostPass {
                 }
                 if (c.w > 0.0) col *= pow(texture(occlusion, uv).r, c.w);
                 vec3 glow = texture(wide, uv).rgb + texture(tight, uv).rgb;
-                vec3 lit = pow(max(toneMap(col + glow * a.z, int(a.w + 0.5)), vec3(0.0)), vec3(1.0 / 2.2));
+                if (e.y > 0.0) col += shaftsAt(uv);
+                if (e.x > 0.0) glow = glow * a.z + texture(flare, uv).rgb * e.x;
+                else glow *= a.z;
+                vec3 lit = pow(max(toneMap(col + glow, int(a.w + 0.5)), vec3(0.0)), vec3(1.0 / 2.2));
                 float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
                 lit = mix(vec3(luma), lit, b.x);
                 lit = (lit - 0.5) * b.y + 0.5;
@@ -587,8 +622,8 @@ final class PostPass {
     private static final float PATH_BLEND = 0.05f;
     private static final int GI_BLOCK_BYTES = 192;
 
-    private static final int UNIFORM_BYTES = 64;
-    private static final int PASSES = 12;
+    private static final int UNIFORM_BYTES = 80;
+    private static final int PASSES = 24;
     private static final float REFERENCE_HEIGHT = 1080f;
 
     private final GpuDevice device;
@@ -632,7 +667,19 @@ final class PostPass {
     private int guideWidth, guideHeight;
     /** The depth and motion of the solid objects at the render size, for a temporal upscaler. */
     private RenderTarget velocity;
+    /** The picture of the solid things, for the surfaces that show what is behind them; made when a scene has one. */
+    private RenderTarget copied;
+    private Pipeline copy;
+    private GpuBuffer copyBlock;
     private int velocityWidth, velocityHeight;
+    /** The lens flare, at a quarter of the shown size; the longest motion in each tile, and around it; the smeared picture. */
+    private RenderTarget flare1, flare2, tiles, tilesAround, smeared;
+    /** The light in the air at half the size the scene is drawn at, and the distance of what it stops at in alpha. */
+    private RenderTarget shafts1, shafts2;
+    /** The pipelines of {@link LensShaders}, by their source, made when first wanted. */
+    private final java.util.Map<String, Pipeline> lens = new java.util.HashMap<>();
+    /** Whether the last frame noted where everything was. */
+    private boolean tracked;
     /** The upscaler's output, this frame's and last frame's, taking turns. */
     private final RenderTarget[] upscaled = new RenderTarget[2];
     private int upscaledWidth, upscaledHeight, current;
@@ -690,8 +737,12 @@ final class PostPass {
             seenResets = resets;
             reset = true;
         }
-        if (reset) temporal.reset();
         boolean isTemporal = upscaler != null && upscaler.isTemporal();
+        // What was noted before a stretch of frames without it is no longer the frame before.
+        boolean tracks = isTemporal || scene.getMotionBlur() > 0f;
+        if (tracks && !tracked) reset = true;
+        tracked = tracks;
+        if (reset) temporal.reset();
         if (isTemporal) {
             JitterSequence.offset(temporal.frame, upscaler.jitterPhases(renderWidth, displayWidth), jitter);
         } else {
@@ -729,6 +780,20 @@ final class PostPass {
             quarter2 = device.createSampledTarget(qw, qh, false, true, true, 1);
         }
         return scene;
+    }
+
+    /**
+     * A copy of the scene's picture as it is now, for what is drawn over it next to read. Call between two passes into
+     * {@link #sceneTarget}.
+     */
+    GpuTexture copyScene() {
+        if (copied == null) copied = device.createSampledTarget(width, height, false, true, true, 1);
+        if (copy == null) {
+            copy = device.createPipeline(new PipelineDesc(VERTEX, COPY, VertexLayout.of(VertexFormat.FLOAT2), false, false, false));
+            copyBlock = device.createDynamicBuffer(BufferType.UNIFORM, UNIFORM_BYTES);
+        }
+        fullScreen(copied, copy, copyBlock, new float[]{1f / width, 1f / height, 0f, 0f}, null, null, scene.texture(), null, null, null);
+        return copied.texture();
     }
 
     /**
@@ -792,22 +857,104 @@ final class PostPass {
     }
 
     /**
+     * The target the light in the air is drawn into, at half the size of the scene's. Call {@link #sceneTarget} first.
+     */
+    RenderTarget shaftsTarget() {
+        if (shafts1 == null) {
+            shafts1 = device.createSampledTarget(Math.max(1, (width + 1) / 2), Math.max(1, (height + 1) / 2), false, true, true, 1);
+            shafts2 = device.createSampledTarget(shafts1.width(), shafts1.height(), false, true, true, 1);
+        }
+        return shafts1;
+    }
+
+    private Pipeline lens(String fragment) {
+        return lens.computeIfAbsent(fragment, f -> device.createPipeline(new PipelineDesc(VERTEX, f, VertexLayout.of(VertexFormat.FLOAT2), false, false, false)));
+    }
+
+    /**
+     * Smears the picture along the motion in {@link #velocityTarget()} and returns the smeared one.
+     *
+     * @param pass the first uniform buffer free; it takes three
+     */
+    private GpuTexture motionBlur(GpuTexture picture, Settings s, float delta, int pass) {
+        // Half the longest smear is how far a pixel looks, and no farther than the tiles around it.
+        int tile = Math.max(2, Math.round(height * 0.02f));
+        if (smeared == null) {
+            tiles = device.createSampledTarget((width + tile - 1) / tile, (height + tile - 1) / tile, false, false, true, 1);
+            tilesAround = device.createSampledTarget(tiles.width(), tiles.height(), false, false, true, 1);
+            smeared = device.createSampledTarget(displayWidth, displayHeight, false, true, true, 1);
+        }
+        fullScreen(tiles, lens(LensShaders.MOTION_TILES), uniforms[pass], null, new float[]{tile, 0f, 0f, 0f}, null, velocity.texture(), null, null, null);
+        fullScreen(tilesAround, lens(LensShaders.MOTION_AROUND), uniforms[pass + 1], null, null, null, tiles.texture(), null, null, null);
+        // The motion is of one frame; the shutter is open for a share of a sixtieth of a second.
+        float scale = delta > 0f ? s.motionBlur() * Math.min(4f, 1f / 60f / delta) : 0f;
+        fullScreen(smeared, lens(LensShaders.MOTION_BLUR), uniforms[pass + 2], new float[]{1f / displayWidth, 1f / displayHeight, 1f / width, 1f / height},
+                new float[]{scale, 2f * tile, s.near(), s.far()}, null, picture, velocity.texture(), velocity.depthTexture(), tilesAround.texture());
+        return smeared.texture();
+    }
+
+    /**
+     * Works out the lens flare of the picture, into {@code flare2}. Takes six uniform buffers from {@code pass}.
+     */
+    private void flare(GpuTexture picture, Settings s, int pass) {
+        if (flare1 == null) {
+            flare1 = device.createSampledTarget(quarter1.width(), quarter1.height(), false, true, true, 1);
+            flare2 = device.createSampledTarget(quarter1.width(), quarter1.height(), false, true, true, 1);
+        }
+        float w = 1f / flare1.width(), h = 1f / flare1.height();
+        fullScreen(flare1, lens(LensShaders.FLARE_BRIGHT), uniforms[pass], new float[]{w, h, s.flareThreshold(), 0f},
+                new float[]{1f / displayWidth, 1f / displayHeight, 0f, 0f}, null, picture, null, null, null);
+        // Softened before and after: a ghost is out of focus, not a small copy of what it comes from.
+        float step = 1.8f * Math.clamp(displayHeight / REFERENCE_HEIGHT, 0.25f, 4f);
+        blurFlare(flare1, flare2, step, pass + 1);
+        fullScreen(flare2, lens(LensShaders.FLARE), uniforms[pass + 3], new float[]{w, h, (float) displayWidth / displayHeight, s.flareStreak()}, null, null,
+                flare1.texture(), null, null, null);
+        blurFlare(flare2, flare1, step, pass + 4);
+    }
+
+    /** Blurs a picture of the flare's size, through another. */
+    private void blurFlare(RenderTarget picture, RenderTarget between, float step, int pass) {
+        float w = 1f / picture.width(), h = 1f / picture.height();
+        fullScreen(between, blur, uniforms[pass], new float[]{w, h, 0f, 0f}, new float[]{step * w, 0f, 0f, 0f}, null, picture.texture(), null, null, null);
+        fullScreen(picture, blur, uniforms[pass + 1], new float[]{w, h, 0f, 0f}, new float[]{0f, step * h, 0f, 0f}, null, between.texture(), null, null, null);
+    }
+
+    /**
      * Turns the scene target's picture into the shown picture.
      *
      * @param hasDepth whether {@link #depthTarget()} was drawn this frame, which occlusion needs
      * @param frame    how the frame was drawn
-     * @param motion   whether {@link #velocityTarget()} was drawn this frame, which a temporal upscaler needs
+     * @param motion   whether {@link #velocityTarget()} was drawn this frame, which a temporal upscaler and motion blur need
+     * @param shafts   whether {@link #shaftsTarget()} was drawn this frame
      * @param rays     the scene placed for rays, to work the occlusion out with them in place of the depth picture, or null
      * @param rayFrame which frame this is, for the pattern the occlusion rays start from
      * @param guides   the pictures that go with a path traced scene that the upscaler is to denoise, or null
      * @return whether the occlusion was traced
      */
-    boolean apply(RenderTarget output, Settings s, boolean hasDepth, Frame frame, boolean motion, Camera camera, float delta,
+    boolean apply(RenderTarget output, Settings s, boolean hasDepth, Frame frame, boolean motion, boolean shafts, Camera camera, float delta,
                   RayScene rays, int rayFrame, Guides guides) {
         int pass = 0;
         boolean traced = false;
         GpuTexture source = scene.texture();
-        if (frame.upscaler() != null) source = upscale(frame, motion, camera, delta, output.isBottomLeftOrigin(), guides);
+        if (frame.upscaler() != null) source = upscale(frame, motion && frame.temporal(), camera, delta, output.isBottomLeftOrigin(), guides);
+        if (motion && s.motionBlur() > 0f) {
+            try (var section = device.timed("Motion blur")) {
+                source = motionBlur(source, s, delta, pass);
+                pass += 3;
+            }
+        }
+        boolean flares = s.flare() > 0f;
+        if (flares) {
+            try (var section = device.timed("Lens flare")) {
+                flare(source, s, pass);
+                pass += 6;
+            }
+        }
+        if (shafts) {
+            float sw = 1f / shafts1.width(), sh = 1f / shafts1.height();
+            fullScreen(shafts2, lens(LensShaders.SHAFT_BLUR), uniforms[pass++], new float[]{sw, sh, 0f, 0f}, new float[]{sw, 0f, 0f, 0f}, null, shafts1.texture(), null, null, null);
+            fullScreen(shafts1, lens(LensShaders.SHAFT_BLUR), uniforms[pass++], new float[]{sw, sh, 0f, 0f}, new float[]{0f, sh, 0f, 0f}, null, shafts2.texture(), null, null, null);
+        }
         boolean glow = s.glows();
         if (glow) {
             float shoulder = 0.5f * Math.max(s.bloomThreshold(), 0.05f);
@@ -851,7 +998,9 @@ final class PostPass {
                 new float[]{s.saturation(), s.contrast(), s.chromaticAberration(), s.vignette()},
                 new float[]{shadow[0], shadow[1], shadow[2], occluded ? s.occlusion() : 0f},
                 picture, glow ? half1.texture() : picture, glow ? quarter1.texture() : picture, occluded ? aoA.texture() : picture,
-                new float[]{highlight[0], highlight[1], highlight[2], 0f});
+                new float[]{highlight[0], highlight[1], highlight[2], 0f},
+                new float[]{flares ? s.flare() : 0f, shafts ? 1f : 0f, s.near(), s.far()},
+                flares ? flare2.texture() : picture, shafts ? shafts1.texture() : picture, shafts ? depth.texture() : picture);
         return traced;
     }
 
@@ -1059,8 +1208,14 @@ final class PostPass {
 
     private void fullScreen(RenderTarget into, Pipeline pipeline, GpuBuffer uniform, float[] a, float[] b, float[] c,
                             GpuTexture first, GpuTexture second, GpuTexture third, GpuTexture fourth, float[] d) {
+        fullScreen(into, pipeline, uniform, a, b, c, first, second, third, fourth, d, null);
+    }
+
+    /** @param more textures for binding 5 and on */
+    private void fullScreen(RenderTarget into, Pipeline pipeline, GpuBuffer uniform, float[] a, float[] b, float[] c,
+                            GpuTexture first, GpuTexture second, GpuTexture third, GpuTexture fourth, float[] d, float[] e, GpuTexture... more) {
         scratch.clear();
-        for (float[] block : new float[][]{a, b, c, d}) {
+        for (float[] block : new float[][]{a, b, c, d, e}) {
             for (int i = 0; i < 4; i++) scratch.putFloat(block == null ? 0f : block[i]);
         }
         scratch.flip();
@@ -1072,14 +1227,17 @@ final class PostPass {
             if (second != null) pass.bindTexture(2, second);
             if (third != null) pass.bindTexture(3, third);
             if (fourth != null) pass.bindTexture(4, fourth);
+            for (int i = 0; i < more.length; i++) pass.bindTexture(5 + i, more[i]);
             pass.bindVertexBuffer(0, triangle);
             pass.draw(3);
         }
     }
 
     private void closeTargets() {
-        for (RenderTarget t : new RenderTarget[]{scene, half1, half2, quarter1, quarter2, depth, aoA, aoB, velocity, upscaled[0], upscaled[1]}) if (t != null) t.close();
-        scene = half1 = half2 = quarter1 = quarter2 = depth = aoA = aoB = velocity = null;
+        for (RenderTarget t : new RenderTarget[]{scene, half1, half2, quarter1, quarter2, depth, aoA, aoB, velocity, copied, flare1, flare2, tiles, tilesAround, smeared, shafts1, shafts2,
+                upscaled[0], upscaled[1]}) if (t != null) t.close();
+        scene = half1 = half2 = quarter1 = quarter2 = depth = aoA = aoB = velocity = copied = null;
+        flare1 = flare2 = tiles = tilesAround = smeared = shafts1 = shafts2 = null;
         upscaled[0] = upscaled[1] = null;
         closeGi();
         closeGuides();
@@ -1095,6 +1253,9 @@ final class PostPass {
         composite.close();
         occlusion.close();
         occlusionBlur.close();
+        for (Pipeline p : lens.values()) p.close();
+        if (copy != null) copy.close();
+        if (copyBlock != null) copyBlock.close();
         if (rayOcclusion != null) rayOcclusion.close();
         if (rayOcclusionBlock != null) rayOcclusionBlock.close();
         if (giTemporal != null) giTemporal.close();

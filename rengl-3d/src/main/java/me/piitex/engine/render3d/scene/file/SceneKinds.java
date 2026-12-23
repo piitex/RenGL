@@ -593,6 +593,21 @@ public final class SceneKinds {
                 .omitWhen(0f).range(0, 0.05).step(0.001).tip("Splits red and blue apart toward the edges like a cheap lens. 0.003 is subtle");
         prop(WORLD, "vignette", "Vignette", Float.class, gLight, Scene3D::getVignette, (s, x, b) -> s.setVignette(f(x))).omitWhen(0f)
                 .range(0, 2).step(0.05).tip("Darkens the corners of the picture");
+        prop(WORLD, "lensFlare", "Lens Flare", Float.class, gLight, Scene3D::getLensFlare, (s, x, b) -> s.setLensFlare(f(x))).omitWhen(0f).range(0, 8).step(0.05)
+                .tip("Ghosts and a ring from very bright lights, as a camera's lens makes. 0 turns it off");
+        prop(WORLD, "lensFlareThreshold", "Flare Threshold", Float.class, gLight, Scene3D::getLensFlareThreshold, (s, x, b) -> s.setLensFlareThreshold(f(x)))
+                .omitWhen(1.5f).range(0, 32).step(0.1).when(s -> s.getLensFlare() > 0f).tip("How bright something has to be to flare. 1 is white");
+        prop(WORLD, "lensFlareStreak", "Flare Streak", Float.class, gLight, Scene3D::getLensFlareStreak, (s, x, b) -> s.setLensFlareStreak(f(x)))
+                .omitWhen(0f).range(0, 4).step(0.05).when(s -> s.getLensFlare() > 0f).tip("A blue streak across bright lights, as from a widescreen film lens");
+        prop(WORLD, "motionBlur", "Motion Blur", Float.class, gLight, Scene3D::getMotionBlur, (s, x, b) -> s.setMotionBlur(f(x))).omitWhen(0f).range(0, 4).step(0.05)
+                .tip("Smears what moves across the picture. 0.5 is a film camera's. 0 turns it off");
+        prop(WORLD, "volumetricLight", "Light in the Air", Float.class, gLight, Scene3D::getVolumetricLight, (s, x, b) -> s.setVolumetricLight(f(x)))
+                .omitWhen(0f).range(0, 1).step(0.005).tip("Beams and shafts of light, as through dust. 0.01 is a light haze, 0 turns it off");
+        prop(WORLD, "volumetricLightDistance", "Air Distance", Float.class, gLight, Scene3D::getVolumetricLightDistance, (s, x, b) -> s.setVolumetricLightDistance(f(x)))
+                .omitWhen(60f).range(1, 10000).step(1).when(s -> s.getVolumetricLight() > 0f).tip("How far from the camera light in the air is worked out. Shorter is finer");
+        prop(WORLD, "volumetricLightDirectionality", "Air Directionality", Float.class, gLight, Scene3D::getVolumetricLightDirectionality,
+                (s, x, b) -> s.setVolumetricLightDirectionality(f(x))).omitWhen(0.6f).range(0, 0.95).step(0.05).when(s -> s.getVolumetricLight() > 0f)
+                .tip("How much light keeps its way in the air: 0 glows evenly, 0.9 shows mostly when looking toward the light");
         prop(WORLD, "fogColor", "Color", Color.class, gFog, Scene3D::getFogColor, (s, x, b) -> s.setFog(c(x), s.getFogDensity(), s.getFogHeightFalloff()))
                 .omitWhen(Color.WHITE).tip("What distant things fade into. Match it to the horizon");
         prop(WORLD, "fogDensity", "Density", Float.class, gFog, Scene3D::getFogDensity,

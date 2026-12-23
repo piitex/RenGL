@@ -105,6 +105,8 @@ public class Scene3D implements Viewport3D.Content {
     private float saturation = 1f, contrast = 1f;
     private Color shadowTint = Color.WHITE, highlightTint = Color.WHITE;
     private float chromaticAberration, vignette;
+    private float lensFlare, lensFlareThreshold = 1.5f, lensFlareStreak, motionBlur;
+    private float volumetricLight, volumetricLightDistance = 60f, volumetricLightDirectionality = 0.6f;
     private float ambientOcclusion, ambientOcclusionRadius = 0.5f;
     private float renderScale = 1f;
     private UpscalerProvider upscaler;
@@ -113,6 +115,7 @@ public class Scene3D implements Viewport3D.Content {
     private final List<LightAnimation> lightAnimations = new CopyOnWriteArrayList<>();
     private final List<UiScreen> screens = new CopyOnWriteArrayList<>();
     private float screenClock;
+    private double clock;
 
     private final Map<GpuDevice, Shared> renderers = new IdentityHashMap<>();
     private final List<Preload> preloads = new CopyOnWriteArrayList<>();
@@ -1021,6 +1024,110 @@ public class Scene3D implements Viewport3D.Content {
         return this;
     }
 
+    public float getLensFlare() {
+        return lensFlare;
+    }
+
+    /**
+     * What a camera's lens adds where something very bright is in the picture, such as the sun or an engine (0, off, by default; 1
+     * is noticeable): ghosts of it on the other side of the middle, and a ring. It is made from the picture, so it goes away by
+     * itself when something moves in front of the light, and when the light leaves the picture. How bright "very" is, is
+     * {@link #setLensFlareThreshold}.
+     */
+    public Scene3D setLensFlare(float strength) {
+        this.lensFlare = Math.clamp(strength, 0f, 8f);
+        return this;
+    }
+
+    public float getLensFlareThreshold() {
+        return lensFlareThreshold;
+    }
+
+    /**
+     * How bright something has to be to flare (1.5 by default; 1 is white). Only what gives off or reflects more light than
+     * white is above 1, so raise a sun's or an engine's glow rather than lowering this, which would have white walls flare.
+     */
+    public Scene3D setLensFlareThreshold(float threshold) {
+        this.lensFlareThreshold = Math.clamp(threshold, 0f, 32f);
+        return this;
+    }
+
+    public float getLensFlareStreak() {
+        return lensFlareStreak;
+    }
+
+    /**
+     * Adds a blue streak across each bright light to the {@link #setLensFlare lens flare}, as a widescreen film lens does (0, none,
+     * by default; 1 is strong).
+     */
+    public Scene3D setLensFlareStreak(float strength) {
+        this.lensFlareStreak = Math.clamp(strength, 0f, 4f);
+        return this;
+    }
+
+    public float getMotionBlur() {
+        return motionBlur;
+    }
+
+    /**
+     * Smears what moves across the picture along its way, whether it moves or the camera does (0, off, by default). 0.5 is a film
+     * camera's, 1 has the shutter open for a whole sixtieth of a second. The smear is as long at any frame rate, and never longer
+     * than a twenty-fifth of the picture's height.
+     * <p>
+     * It costs a pass over the solid objects to find how each moved, which a temporal upscaler shares. See-through surfaces and
+     * particles smear with what is behind them, and an animated skinned mesh with the camera's motion only. After a cut to another
+     * place call {@link #resetTemporalHistory()}, or the first frame smears all the way there.
+     */
+    public Scene3D setMotionBlur(float strength) {
+        this.motionBlur = Math.clamp(strength, 0f, 4f);
+        return this;
+    }
+
+    public float getVolumetricLight() {
+        return volumetricLight;
+    }
+
+    /**
+     * Lets the air show the light that goes through it, as dust or mist does: beams from spot lights and windows, a glow round
+     * lamps, and shadows through it behind whatever stands in the light (0, off, by default). The number is how much of the
+     * light is caught for each unit it goes: 0.01 is a light haze in a hall, 0.05 is thick.
+     * <p>
+     * It is worked out at half the size, in steps from the camera to {@link #setVolumetricLightDistance a distance}, for the lights
+     * that are shaded one by one: those that cast shadows and the few most important others. The rest of a scene with many
+     * lights ({@link #setLightMode}) light no air. It adds light and darkens nothing; use {@link #setFog fog} for air that hides
+     * what is far.
+     */
+    public Scene3D setVolumetricLight(float density) {
+        this.volumetricLight = Math.clamp(density, 0f, 1f);
+        return this;
+    }
+
+    public float getVolumetricLightDistance() {
+        return volumetricLightDistance;
+    }
+
+    /**
+     * How far from the camera {@link #setVolumetricLight light in the air} is worked out, in world units (60 by default). The steps
+     * are spread over it, so a shorter one is finer: match it to the size of the place.
+     */
+    public Scene3D setVolumetricLightDistance(float distance) {
+        this.volumetricLightDistance = Math.clamp(distance, 1f, 10_000f);
+        return this;
+    }
+
+    public float getVolumetricLightDirectionality() {
+        return volumetricLightDirectionality;
+    }
+
+    /**
+     * How much the air throws light on the way it was going (0.6 by default): 0 throws it evenly every way, 0.9 shows it almost
+     * only when looking toward the light.
+     */
+    public Scene3D setVolumetricLightDirectionality(float amount) {
+        this.volumetricLightDirectionality = Math.clamp(amount, 0f, 0.95f);
+        return this;
+    }
+
     public float getAmbientOcclusion() {
         return ambientOcclusion;
     }
@@ -1058,6 +1165,7 @@ public class Scene3D implements Viewport3D.Content {
      */
     boolean usesPostProcessing() {
         return bloom > 0f || ambientOcclusion > 0f || rayTracedGlobalIllumination || pathTracing || chromaticAberration > 0f || vignette > 0f
+                || lensFlare > 0f || motionBlur > 0f || volumetricLight > 0f
                 || saturation != 1f || contrast != 1f || !isWhite(shadowTint) || !isWhite(highlightTint)
                 || renderScale < 1f || upscaler != null;
     }
@@ -1263,10 +1371,14 @@ public class Scene3D implements Viewport3D.Content {
                     for (int i = 1; i < lods.size(); i++) if (seen.put(lods.level(i).mesh(), true) == null) items.add(lods.level(i).mesh());
                 }
             }
+            if (node.getParticles() != null) {
+                TextureData sheet = node.getParticles().getEffect().getTexture();
+                if (sheet != null && seen.put(sheet, true) == null) items.add(sheet);
+            }
             Material m = node.getMaterial();
             if (m == null) return;
             for (TextureData t : new TextureData[]{m.getTexture(), m.getNormalTexture(), m.getMetallicRoughnessTexture(),
-                    m.getOcclusionTexture(), m.getEmissiveTexture(), m.getHeightTexture()}) {
+                    m.getOcclusionTexture(), m.getEmissiveTexture(), m.getHeightTexture(), m.getShaderTexture()}) {
                 if (t != null && seen.put(t, true) == null) items.add(t);
             }
         });
@@ -1299,13 +1411,33 @@ public class Scene3D implements Viewport3D.Content {
         return this;
     }
 
+    /**
+     * The time in seconds the material shaders are given; it starts again every hour, while a float still counts it finely.
+     */
+    float time() {
+        return (float) clock;
+    }
+
     @Override
     public boolean needsFrames() {
         if (!preloads.isEmpty()) return true;
         for (LightAnimation animation : lightAnimations) {
             if (animation.isPlaying()) return true;
         }
+        return Particles3D.any() && hasParticles(root);
+    }
+
+    private static boolean hasParticles(Node3D node) {
+        if (node.getParticles() != null && node.getParticles().active()) return true;
+        for (Node3D child : node.getChildren()) if (hasParticles(child)) return true;
         return false;
+    }
+
+    private static void updateParticles(Node3D node, Mat4 parentWorld, boolean shown, float delta) {
+        Mat4 world = parentWorld.mul(node.localMatrix());
+        shown &= node.isVisible();
+        if (node.getParticles() != null) node.getParticles().update(delta, world, shown);
+        for (Node3D child : node.getChildren()) updateParticles(child, world, shown, delta);
     }
 
     private void runPreloads(GpuDevice device, Shared shared) {
@@ -1344,6 +1476,7 @@ public class Scene3D implements Viewport3D.Content {
         long frame = device.frameNumber();
         if (shared.updatedFrame != frame) {
             if (!preloads.isEmpty()) runPreloads(device, shared);
+            clock = (clock + delta) % 3600.0;
             for (AnimationPlayer player : new ArrayList<>(animators)) player.update(delta);
             for (LightAnimation animation : lightAnimations) animation.update(delta);
             if (physics != null) physics.update(delta);
@@ -1355,6 +1488,8 @@ public class Scene3D implements Viewport3D.Content {
                 }
             }
             if (updateHandler != null) updateHandler.update(this, delta);
+            // After everything that moves nodes, so a trail starts where its ship is drawn.
+            if (Particles3D.any()) updateParticles(root, Mat4.identity(), true, delta);
         }
         shared.updatedFrame = frame;
         shared.renderer.render(this, target, delta);

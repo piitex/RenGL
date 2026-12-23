@@ -29,7 +29,7 @@ final class GlRenderPass implements RenderPass {
     private boolean ended;
     private final int timing;
 
-    GlRenderPass(GlDevice device, GlRenderTarget target, float r, float g, float b, float a) {
+    GlRenderPass(GlDevice device, GlRenderTarget target, boolean clear, float r, float g, float b, float a) {
         this.device = device;
         this.target = target;
         timing = device.beginTiming();
@@ -44,9 +44,11 @@ final class GlRenderPass implements RenderPass {
         glDisable(GL_FRAMEBUFFER_SRGB);
         glColorMask(true, true, true, true);
         glDepthMask(true);
-        glClearColor(r, g, b, a);
-        glClearDepth(1.0);
-        glClear(target.hasDepth() ? GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
+        if (clear) {
+            glClearColor(r, g, b, a);
+            glClearDepth(1.0);
+            glClear(target.hasDepth() ? GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
+        }
         glBindVertexArray(device.vertexArray);
     }
 

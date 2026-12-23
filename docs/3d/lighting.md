@@ -393,6 +393,7 @@ scene.setVignette(0.4f);                  // darker corners
   the last pass.
 - In a [scene file](scene-files.md) they are the world's `ambientOcclusion`, `ambientOcclusionRadius`, `saturation`,
   `contrast`, `shadowTint`, `highlightTint`, `chromaticAberration` and `vignette`.
+- Lens flare, motion blur and light shafts are in [Effects](effects.md).
 
 ## Fog
 

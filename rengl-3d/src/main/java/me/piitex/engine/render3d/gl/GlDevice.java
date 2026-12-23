@@ -178,7 +178,17 @@ public final class GlDevice implements GpuDevice {
 
     @Override
     public RenderPass beginPass(RenderTarget target, float r, float g, float b, float a) {
-        return new GlRenderPass(this, (GlRenderTarget) target, r, g, b, a);
+        return new GlRenderPass(this, (GlRenderTarget) target, true, r, g, b, a);
+    }
+
+    @Override
+    public RenderPass beginKeptPass(RenderTarget target, float r, float g, float b, float a) {
+        return beginPass(target, r, g, b, a); // OpenGL keeps everything
+    }
+
+    @Override
+    public RenderPass continuePass(RenderTarget target) {
+        return new GlRenderPass(this, (GlRenderTarget) target, false, 0f, 0f, 0f, 0f);
     }
 
     @Override

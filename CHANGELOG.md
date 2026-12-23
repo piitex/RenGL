@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `rengl-3d`: particles in a scene (`ParticleEffect3D`, `Particles3D`, `Node3D.setParticles`): camera-facing, with animated sheets, streaks and glow, fading softly where they meet a surface. See [Particles](docs/3d/effects.md#particles).
+- `rengl-3d`: `Decals` lays pictures onto models, such as burn marks where shots land or a ship's name, following corners and curves. `Node3D.setDecal` does it for a mesh of your own. See [Decals](docs/3d/effects.md#decals).
+- `rengl-3d`: `MaterialShader` puts your own GLSL into one scene material, which can also read what is behind the surface: shield ripples, glowing metal, heat shimmer. See [Shaders on a material](docs/3d/effects.md#shaders-on-a-material).
+- `rengl-3d`: `Scene3D.setLensFlare`, `setMotionBlur` and `setVolumetricLight` (light shafts), each off by default and saved in scene files. See [Effects](docs/3d/effects.md).
+- `rengl-3d`: `GpuDevice.beginKeptPass` and `continuePass` stop drawing into a target, let something read it, and go on. A `GpuDevice` of your own needs both. See [Continuing a pass](docs/3d/custom-rendering.md#continuing-a-pass).
 - `Window.getPerformanceMonitor` measures frame, CPU and GPU times and video memory for an application to read, with the GPU time split into the interface and each kind of 3D pass. `GpuDevice.timed` names your own passes. See [Performance monitor](docs/core/performance.md).
 - `rengl-core`: with vsync on, Vulkan frames could start in uneven pairs, one right after the other and then a long wait, which made movement judder.
 - `rengl-3d`: `TextureOptions` picks nearest or linear filtering, the mipmap mode and the wrapping of a texture (`GpuDevice.createTexture`). Textures made without it are as before. See [Textures](docs/3d/custom-rendering.md#textures).

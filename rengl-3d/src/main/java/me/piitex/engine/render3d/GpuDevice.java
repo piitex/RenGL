@@ -292,6 +292,20 @@ public interface GpuDevice extends AutoCloseable {
     RenderPass beginPass(RenderTarget target, float r, float g, float b, float a);
 
     /**
+     * {@link #beginPass} for a target whose drawing goes on later in the same frame with {@link #continuePass}: the depth
+     * buffer and every sample of a multisampled target are kept when the pass ends, which an ordinary pass leaves out.
+     */
+    RenderPass beginKeptPass(RenderTarget target, float r, float g, float b, float a);
+
+    /**
+     * Draws on in a target from {@link #createSampledTarget} or {@link #createDepthSampledTarget} without clearing it, over
+     * what the {@link #beginKeptPass kept pass} before it left there, tested against the same depth. In between, other passes
+     * can read the finished part through {@link RenderTarget#texture()}, but the continued pass itself can not: copy it to
+     * another target first. The pass before must have been in the same frame.
+     */
+    RenderPass continuePass(RenderTarget target);
+
+    /**
      * Waits for the GPU and frees the device's own objects. Free the buffers, textures, pipelines and targets first.
      */
     @Override

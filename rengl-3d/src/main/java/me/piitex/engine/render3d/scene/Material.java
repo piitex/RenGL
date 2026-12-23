@@ -46,6 +46,9 @@ public final class Material {
     private float normalScale = 1f;
     private float uvOffsetU, uvOffsetV, uvScaleU = 1f, uvScaleV = 1f, uvRotation;
     private int uvSets;
+    private MaterialShader shader;
+    private float[] shaderParams;
+    private TextureData shaderTexture;
 
     public Material() {
     }
@@ -471,6 +474,68 @@ public final class Material {
      */
     int texCoordBits() {
         return uvSets;
+    }
+
+    public MaterialShader getShader() {
+        return shader;
+    }
+
+    /**
+     * Runs GLSL of your own on this material's surface before it is lit; null (the default) for none. See
+     * {@link MaterialShader}.
+     */
+    public Material setShader(MaterialShader shader) {
+        this.shader = shader;
+        return this;
+    }
+
+    /**
+     * Sets one of the eight vectors the {@link #setShader shader} reads as {@code param[index]} (all 0 at first). It is cheap
+     * to call every frame: a hit's place and age, a temperature. Objects that need values of their own need a material of
+     * their own.
+     *
+     * @param index 0 to 7
+     */
+    public Material setShaderParam(int index, float x, float y, float z, float w) {
+        if (index < 0 || index >= MaterialShader.PARAMS) throw new IllegalArgumentException("A shader has parameters 0 to " + (MaterialShader.PARAMS - 1) + ", not " + index);
+        if (shaderParams == null) shaderParams = new float[MaterialShader.PARAMS * 4];
+        shaderParams[index * 4] = x;
+        shaderParams[index * 4 + 1] = y;
+        shaderParams[index * 4 + 2] = z;
+        shaderParams[index * 4 + 3] = w;
+        return this;
+    }
+
+    /**
+     * One of the shader's vectors as {x, y, z, w}.
+     */
+    public float[] getShaderParam(int index) {
+        if (index < 0 || index >= MaterialShader.PARAMS) throw new IllegalArgumentException("A shader has parameters 0 to " + (MaterialShader.PARAMS - 1) + ", not " + index);
+        return shaderParams == null ? new float[4] : java.util.Arrays.copyOfRange(shaderParams, index * 4, index * 4 + 4);
+    }
+
+    float[] shaderParams() {
+        return shaderParams;
+    }
+
+    public TextureData getShaderTexture() {
+        return shaderTexture;
+    }
+
+    /**
+     * A picture for the {@link #setShader shader} to read as {@code shaderTexture}, as it is (its colours are not converted
+     * to linear light): noise, a mask, a ramp.
+     */
+    public Material setShaderTexture(TextureData texture) {
+        this.shaderTexture = texture;
+        return this;
+    }
+
+    /**
+     * Whether the surface is drawn after the solid ones: it blends, or its shader reads them.
+     */
+    boolean drawsBlended() {
+        return blend || (shader != null && shader.readsScene());
     }
 
     private static float clamp01(float v) {

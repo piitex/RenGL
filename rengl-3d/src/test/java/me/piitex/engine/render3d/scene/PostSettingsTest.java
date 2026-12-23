@@ -20,6 +20,9 @@ class PostSettingsTest {
         assertTrue(new Scene3D().setAmbientOcclusion(1f).usesPostProcessing());
         assertTrue(new Scene3D().setChromaticAberration(0.01f).usesPostProcessing());
         assertTrue(new Scene3D().setVignette(0.3f).usesPostProcessing());
+        assertTrue(new Scene3D().setLensFlare(1f).usesPostProcessing());
+        assertTrue(new Scene3D().setMotionBlur(0.5f).usesPostProcessing());
+        assertTrue(new Scene3D().setVolumetricLight(0.02f).usesPostProcessing());
         assertTrue(new Scene3D().setSaturation(0.5f).usesPostProcessing());
         assertTrue(new Scene3D().setContrast(1.2f).usesPostProcessing());
         assertTrue(new Scene3D().setShadowTint(new Color(0f, 0.5f, 0.5f, 1f)).usesPostProcessing());
@@ -41,6 +44,10 @@ class PostSettingsTest {
         assertEquals(0f, scene.setVignette(-1f).getVignette());
         assertEquals(0.05f, scene.setChromaticAberration(9f).getChromaticAberration());
         assertEquals(0f, scene.setSaturation(-2f).getSaturation());
+        assertEquals(0f, scene.setLensFlare(-1f).getLensFlare());
+        assertEquals(4f, scene.setMotionBlur(9f).getMotionBlur());
+        assertEquals(1f, scene.setVolumetricLight(3f).getVolumetricLight());
+        assertEquals(0.95f, scene.setVolumetricLightDirectionality(1f).getVolumetricLightDirectionality());
         assertEquals(0.01f, scene.setAmbientOcclusionRadius(0f).getAmbientOcclusionRadius());
         assertEquals(20f, scene.setAmbientOcclusionRadius(500f).getAmbientOcclusionRadius());
     }
