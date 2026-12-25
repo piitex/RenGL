@@ -144,21 +144,19 @@ final class PostPass {
             """;
 
     /**
-     * Reads the packed depth the scene renderer's depth pass wrote (the shadow map's packing: the distance along the view
-     * axis, between the near and far plane, over three 8-bit channels). {@code b.x} and {@code b.y} are the planes. A
-     * negative result means nothing was drawn there.
+     * Reads the packed depth the scene renderer's depth pass wrote: the distance along the view axis (see
+     * {@link SceneShaders#DISTANCE_PACKING}). A negative result means nothing was drawn there.
      */
-    private static final String DEPTH = """
+    private static final String DEPTH = SceneShaders.DISTANCE_PACKING + """
             float viewDepth(ivec2 p) {
                 p = clamp(p, ivec2(0), textureSize(src, 0) - 1);
-                float code = dot(texelFetch(src, p, 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-                return code >= 0.9999 ? -1.0 : b.x + code * (b.y - b.x);
+                return unpackDistance(texelFetch(src, p, 0), -1.0);
             }
             """;
 
     /**
      * Ambient occlusion at half the size. src is the packed depth at the full size. a.xy is one over the full size, a.zw
-     * the tangent of half the field of view across and up; b.x and b.y the near and far plane, b.z the radius, b.w +1 where
+     * the tangent of half the field of view across and up; b.xy are not used, b.z is the radius, b.w +1 where
      * the image's rows run bottom-up (OpenGL) and -1 where they run top-down (Vulkan).
      * <p>
      * Each pixel's normal comes from the depth of its neighbours (taking the closer side on each axis, so an edge doesn't
@@ -311,17 +309,16 @@ final class PostPass {
 
     /**
      * One direction of a blur of the occlusion that doesn't cross an edge: src is the occlusion at half size, the packed
-     * depth is the second texture. a.xy is one over the half size and a.zw the near and far plane; b.xy the step between
+     * depth is the second texture. a.xy is one over the half size and a.zw are not used; b.xy is the step between
      * taps in texture coordinates along the direction, b.z the radius (depth differences below half of it blur); c.xy the
      * same step in half-size pixels.
      */
     private static final String OCCLUSION_BLUR = HEAD.replace("layout(location = 0) out", """
             layout(set = 0, binding = 2) uniform sampler2D depthTex;
-            layout(location = 0) out""") + """
+            layout(location = 0) out""") + SceneShaders.DISTANCE_PACKING + """
             float depthAt(ivec2 cell) {
                 ivec2 p = clamp(cell * 2, ivec2(0), textureSize(depthTex, 0) - 1);
-                float code = dot(texelFetch(depthTex, p, 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-                return code >= 0.9999 ? -1.0 : a.z + code * (a.w - a.z);
+                return unpackDistance(texelFetch(depthTex, p, 0), -1.0);
             }
             void main() {
                 ivec2 here = ivec2(gl_FragCoord.xy);
@@ -361,13 +358,12 @@ final class PostPass {
             layout(set = 0, binding = 2) uniform sampler2D wide;
             layout(set = 0, binding = 3) uniform sampler2D tight;
             layout(set = 0, binding = 4) uniform sampler2D occlusion;
-            layout(location = 0) out""") + SceneShaders.TONE_MAP + """
+            layout(location = 0) out""") + SceneShaders.TONE_MAP + SceneShaders.DISTANCE_PACKING + """
             // The light in the air, from the four texels around that are about as far away as this pixel, so a beam behind a post
             // does not spill over the post's edge.
             vec3 shaftsAt(vec2 uv) {
                 ivec2 full = textureSize(solid, 0), size = textureSize(shafts, 0);
-                float code = dot(texelFetch(solid, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-                float far = code >= 0.9999 ? 60000.0 : e.z + code * (e.w - e.z);
+                float far = min(unpackDistance(texelFetch(solid, clamp(ivec2(uv * vec2(full)), ivec2(0), full - 1), 0), 60000.0), 60000.0);
                 vec2 t = uv * vec2(size) - 0.5, f = fract(t);
                 ivec2 base = ivec2(floor(t));
                 vec3 sum = vec3(0.0);
@@ -409,7 +405,7 @@ final class PostPass {
 
     /**
      * What the two passes that filter the indirect light read. a.xy is one over the size and a.zw the tangent of half the field of
-     * view across and up; b.x and b.y the near and far plane, b.z +1 where the image's rows run bottom-up and -1 where they run
+     * view across and up; b.xy are not used, b.z is +1 where the image's rows run bottom-up and -1 where they run
      * top-down, b.w the step between taps (spatial) or the share of this frame in the picture (temporal). eye, right, up and
      * forward are the camera's, lastEye to lastForward last frame's, and last holds last frame's tangents and, in z, 1 where it has
      * a picture to reproject. src is the packed depth, noisy the light the rays found (the depth at its pixel is in alpha too).
@@ -839,7 +835,7 @@ final class PostPass {
 
     /**
      * The target the depth of the solid objects is drawn into for occlusion: the size of the scene's, one sample per
-     * pixel, with the shadow map's packing in its colour. Made when first asked for, so a scene without occlusion has none.
+     * pixel, with the distance's own bytes in its colour ({@link SceneShaders#DISTANCE_PACKING}). Made when first asked for, so a scene without occlusion has none.
      */
     RenderTarget depthTarget() {
         if (depth == null || depthWidth != width || depthHeight != height) {
@@ -981,12 +977,12 @@ final class PostPass {
                 traced = rays != null && traceOcclusion(aoA, s, ySign, rays, camera, rayFrame);
                 if (!traced) {
                     fullScreen(aoA, occlusion, uniforms[pass++], new float[]{1f / depth.width(), 1f / depth.height(), s.tanHalfFovX(), s.tanHalfFovY()},
-                            new float[]{s.near(), s.far(), s.occlusionRadius(), ySign}, null, depth.texture(), null, null, null);
+                            new float[]{0f, 0f, s.occlusionRadius(), ySign}, null, depth.texture(), null, null, null);
                 }
                 float halfW = 1f / aoA.width(), halfH = 1f / aoA.height();
-                fullScreen(aoB, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
+                fullScreen(aoB, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, 0f, 0f},
                         new float[]{halfW, 0f, s.occlusionRadius(), 0f}, new float[]{1f, 0f, 0f, 0f}, aoA.texture(), depth.texture(), null, null);
-                fullScreen(aoA, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, s.near(), s.far()},
+                fullScreen(aoA, occlusionBlur, uniforms[pass++], new float[]{halfW, halfH, 0f, 0f},
                         new float[]{0f, halfH, s.occlusionRadius(), 0f}, new float[]{0f, 1f, 0f, 0f}, aoB.texture(), depth.texture(), null, null);
             }
         }
@@ -999,7 +995,7 @@ final class PostPass {
                 new float[]{shadow[0], shadow[1], shadow[2], occluded ? s.occlusion() : 0f},
                 picture, glow ? half1.texture() : picture, glow ? quarter1.texture() : picture, occluded ? aoA.texture() : picture,
                 new float[]{highlight[0], highlight[1], highlight[2], 0f},
-                new float[]{flares ? s.flare() : 0f, shafts ? 1f : 0f, s.near(), s.far()},
+                new float[]{flares ? s.flare() : 0f, shafts ? 1f : 0f, 0f, 0f},
                 flares ? flare2.texture() : picture, shafts ? shafts1.texture() : picture, shafts ? depth.texture() : picture);
         return traced;
     }
@@ -1027,7 +1023,7 @@ final class PostPass {
         ByteBuffer block = MemoryUtil.memAlloc(96).order(ByteOrder.nativeOrder());
         try {
             block.putFloat(1f / depth.width()).putFloat(1f / depth.height()).putFloat(s.tanHalfFovX()).putFloat(s.tanHalfFovY());
-            block.putFloat(s.near()).putFloat(s.far()).putFloat(s.occlusionRadius()).putFloat(ySign);
+            block.putFloat(0f).putFloat(0f).putFloat(s.occlusionRadius()).putFloat(ySign);
             block.putFloat(eye.x()).putFloat(eye.y()).putFloat(eye.z()).putFloat(rayFrame);
             block.putFloat(right.x()).putFloat(right.y()).putFloat(right.z()).putFloat(0f);
             block.putFloat(up.x()).putFloat(up.y()).putFloat(up.z()).putFloat(0f);
@@ -1137,7 +1133,7 @@ final class PostPass {
         ByteBuffer data = MemoryUtil.memAlloc(GI_BLOCK_BYTES).order(ByteOrder.nativeOrder());
         try {
             data.putFloat(1f / into.width()).putFloat(1f / into.height()).putFloat(s.tanHalfFovX()).putFloat(s.tanHalfFovY());
-            data.putFloat(s.near()).putFloat(s.far()).putFloat(ySign).putFloat(step);
+            data.putFloat(0f).putFloat(0f).putFloat(ySign).putFloat(step);
             for (Vec3 v : new Vec3[]{eye, right, up, forward}) data.putFloat(v.x()).putFloat(v.y()).putFloat(v.z()).putFloat(0f);
             for (int i = 0; i < 4; i++) data.putFloat(giLastCamera[i * 3]).putFloat(giLastCamera[i * 3 + 1]).putFloat(giLastCamera[i * 3 + 2]).putFloat(0f);
             data.putFloat(giLastCamera[12]).putFloat(giLastCamera[13]).putFloat(giHistoryValid ? 1f : 0f).putFloat(edges);

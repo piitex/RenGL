@@ -2691,15 +2691,15 @@ final class SceneRenderer {
     }
 
     /**
-     * Draws the solid objects in view from the camera into a depth target, packed the way the shadow map is
-     * (the distance along the view axis between the near and far plane), for ambient occlusion and soft particles to read. The same shader and
+     * Draws the solid objects in view from the camera into a depth target, as the distance along the view axis packed into its
+     * colour ({@link SceneShaders#DISTANCE_PACKING}), for ambient occlusion and soft particles to read. The same shader and
      * geometry as the shadow pass, so skinned, morphed and instanced objects are all there.
      */
     private void depthPass(Resources res, List<Group> groups, Mat4 viewProj, Camera camera, RenderTarget into) {
         if (res.depthView == null) res.depthView = device.createDynamicBuffer(BufferType.UNIFORM, SHADOW_BLOCK_SIZE);
         scratch.clear();
         viewProj.put(scratch);
-        scratch.putFloat(1f).putFloat(camera.getNear()).putFloat(camera.getFar()).putFloat(0f);
+        scratch.putFloat(1f).putFloat(camera.getNear()).putFloat(camera.getFar()).putFloat(1f);
         scratch.flip();
         res.depthView.update(scratch);
         try (RenderPass pass = device.beginPass(into, 1f, 1f, 1f, 1f)) {

@@ -505,16 +505,33 @@ final class SceneShaders {
     static final int SHADER_PARAMS_BYTES = MaterialShader.PARAMS * 16;
 
     /**
+     * The packing of the depth pass: the distance along the view in world units, as the four bytes of its float in the four
+     * channels of an ordinary colour target. It is as precise close to the camera whatever the far plane is, where a share of the
+     * view range would come in steps of a 16-millionth of it: 6 mm for a far plane at 100 km. A white pixel, which is what the
+     * target is cleared to, is no distance: {@code unpackDistance} gives {@code none} for it.
+     */
+    static final String DISTANCE_PACKING = """
+            vec4 packDistance(float d) {
+                uint bits = floatBitsToUint(d);
+                return vec4(uvec4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 255u) / 255.0;
+            }
+            float unpackDistance(vec4 code, float none) {
+                uvec4 b = uvec4(code * 255.0 + 0.5);
+                uint bits = b.x | (b.y << 8u) | (b.z << 16u) | (b.w << 24u);
+                return bits == 0xFFFFFFFFu ? none : uintBitsToFloat(bits);
+            }
+            """;
+
+    /**
      * How far the solid object drawn at this pixel is along the view, from the picture the depth pass packs; a million where
      * there is none.
      */
-    static final String SCENE_DISTANCE = """
+    static final String SCENE_DISTANCE = DISTANCE_PACKING + """
             layout(set = 0, binding = """ + SCENE_DEPTH_BINDING + """
             ) uniform sampler2D sceneDepth;
             float sceneDistance() {
                 ivec2 at = clamp(ivec2(gl_FragCoord.xy), ivec2(0), textureSize(sceneDepth, 0) - 1);
-                float code = dot(texelFetch(sceneDepth, at, 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-                return code >= 0.9999 ? 1e6 : sceneInfo.y + code * (sceneInfo.z - sceneInfo.y);
+                return unpackDistance(texelFetch(sceneDepth, at, 0), 1e6);
             }
             """;
 
@@ -1662,9 +1679,10 @@ final class SceneShaders {
     }
 
     /**
-     * Writes the depth, packed into the three colour channels because the shadow map is an ordinary colour target.
+     * Writes the depth, packed into the three colour channels because the shadow map is an ordinary colour target. For the depth
+     * pass ({@code shadowMode.w}) it writes the distance itself, see {@link #DISTANCE_PACKING}.
      */
-    static final String SHADOW_FRAGMENT = "#version 450\n" + """
+    static final String SHADOW_FRAGMENT = "#version 450\n" + DISTANCE_PACKING + """
             layout(location = 0) in vec2 vUv;
             layout(location = 1) flat in vec4 vTint;
             layout(location = 2) flat in vec4 vParams;
@@ -1673,6 +1691,10 @@ final class SceneShaders {
             layout(location = 0) out vec4 outColor;
             void main() {
                 if (vParams.w > 0.0 && texture(baseTexture, vUv).a * vTint.a < vParams.w) discard;
+                if (shadowMode.w > 0.5) {
+                    outColor = packDistance(1.0 / gl_FragCoord.w);
+                    return;
+                }
                 float d = gl_FragCoord.z;
                 // A perspective (spot light) map stores the distance along the axis, scaled to 0..1, so the bias is even.
                 if (shadowMode.x > 0.5) d = clamp((1.0 / gl_FragCoord.w - shadowMode.y) / (shadowMode.z - shadowMode.y), 0.0, 1.0);

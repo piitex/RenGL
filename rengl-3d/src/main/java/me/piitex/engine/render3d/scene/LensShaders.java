@@ -210,7 +210,7 @@ final class LensShaders {
      * The end of the shader that adds up the light in the air, after the scene shader's own light and shadow functions: steps
      * from the camera to what is solid, asking at each what light arrives. The distance goes in alpha for the passes after.
      */
-    static final String SHAFTS = """
+    static final String SHAFTS = SceneShaders.DISTANCE_PACKING + """
             layout(set = 0, binding = 1) uniform sampler2D solidDepth;
             layout(set = 0, binding = 20) uniform Shafts {
                 vec4 marchSize;  // one over this picture's size, the density, how far to go
@@ -220,8 +220,8 @@ final class LensShaders {
             void main() {
                 vec2 uv = gl_FragCoord.xy * marchSize.xy;
                 ivec2 size = textureSize(solidDepth, 0);
-                float code = dot(texelFetch(solidDepth, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0).rgb, vec3(1.0, 1.0 / 255.0, 1.0 / 65025.0));
-                float solid = code >= 0.9999 ? 60000.0 : sceneInfo.y + code * (sceneInfo.z - sceneInfo.y);
+                // No farther than the half float in alpha can hold.
+                float solid = min(unpackDistance(texelFetch(solidDepth, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0), 60000.0), 60000.0);
                 vec2 ndc = vec2(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * screen.z);
                 vec3 ray = cameraFwd.xyz + marchRight.xyz * ndc.x + marchUp.xyz * ndc.y;
                 float stretch = length(ray);

@@ -298,6 +298,50 @@ class PostEffectsGpuTest {
         });
     }
 
+    /**
+     * A bare floor seen by a camera that sees to the horizon. Depth stored in steps of the whole view range makes rows of it look
+     * tilted there, which shows as dark lines across the picture. The lens is narrow, so that the rows of this small picture lie as
+     * close together on the floor as those of a big one.
+     */
+    private static Scenario farPlane() {
+        Scene3D scene = flat();
+        TextureData white = new TextureData(8, 8, new byte[8 * 8 * 4]);
+        fill(white, 255, 255, 255);
+        scene.add(new Node3D("floor", Mesh.plane(40f, 40f), new Material(Color.WHITE).setUnlit(true).setTexture(white)));
+        scene.camera().lookAt(new Vec3(0, 1.7f, 0), new Vec3(0, 0, -3)).setFovYDegrees(12);
+        return new Scenario("the far plane", scene, (device, s, target, r) -> {
+            s.setAmbientOcclusion(1f);
+            s.setAmbientOcclusionRadius(0.5f);
+            for (float far : new float[]{100, 100_000, 10_000_000}) {
+                String name = "occlusion: a far plane at " + (int) far + " draws no lines on a floor";
+                r.guard(name, () -> {
+                    s.camera().setClip(0.1f, far);
+                    s.render(device, target, 1f / 60f);
+                    int darkest = darkestRow(target);
+                    r.check(name, darkest > 245, "the darkest row is " + darkest + " of 255");
+                });
+            }
+        });
+    }
+
+    /**
+     * The mean brightness of the darkest row, from 0 to 255, leaving out the picture's edges.
+     */
+    private static int darkestRow(RenderTarget target) {
+        ByteBuffer data = target.readPixels();
+        try {
+            int w = target.width(), h = target.height(), darkest = 255;
+            for (int y = h / 8; y < h * 7 / 8; y++) {
+                long total = 0;
+                for (int x = w / 8; x < w * 7 / 8; x++) total += data.get((y * w + x) * 4) & 255;
+                darkest = Math.min(darkest, (int) (total / (w * 7 / 8 - w / 8)));
+            }
+            return darkest;
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
+
     @TestFactory
     List<DynamicTest> vulkan() {
         return tests(RenderAPI.VULKAN);
@@ -310,7 +354,7 @@ class PostEffectsGpuTest {
 
     private List<DynamicTest> tests(RenderAPI api) {
         List<DynamicTest> tests = new ArrayList<>();
-        for (Scenario scenario : List.of(look(), fringe(), corner())) {
+        for (Scenario scenario : List.of(look(), fringe(), corner(), farPlane())) {
             GpuHarness.Run run = GpuHarness.run(api, VIEW, (Consumer<Viewport3D>) viewport -> viewport.setContent(new SceneContent(scenario.scene())),
                     (device, target, recorder) -> {
                         if (device.api() != api) return;
