@@ -19,15 +19,15 @@ public record BodyShape(Shape shape, Vec3 offset, Quat rotation) {
     }
 
     /**
-     * The shape stretched by the node's scale, taken into the shape's own turned frame. Turning the scale can flip its
-     * signs, which would mirror a hull or mesh, so each of the shape's axes takes its size from the turned scale and its
-     * sign from the node axis it lies most along.
+     * The shape stretched by the node's scale. Each of the shape's own axes stretches by as much as the scale lengthens a
+     * step along it, and takes its sign from the node axis it lies most along. An uneven scale would also skew a tilted
+     * shape, which is left out because a box or capsule can't be skewed.
      */
     BodyShape scaled(Vec3 scale) {
-        Vec3 size = rotation.conjugate().rotate(new Vec3(Math.abs(scale.x()), Math.abs(scale.y()), Math.abs(scale.z())));
-        float[] stretch = {Math.abs(size.x()), Math.abs(size.y()), Math.abs(size.z())};
+        float[] stretch = new float[3];
         for (int i = 0; i < 3; i++) {
             Vec3 axis = rotation.rotate(i == 0 ? Vec3.X : i == 1 ? Vec3.UP : Vec3.Z);
+            stretch[i] = axis.mul(scale).length();
             float ax = Math.abs(axis.x()), ay = Math.abs(axis.y()), az = Math.abs(axis.z());
             float sign = ax >= ay && ax >= az ? scale.x() : ay >= az ? scale.y() : scale.z();
             if (sign < 0f) stretch[i] = -stretch[i];
